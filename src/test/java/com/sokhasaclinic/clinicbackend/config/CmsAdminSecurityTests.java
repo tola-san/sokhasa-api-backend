@@ -93,6 +93,27 @@ class CmsAdminSecurityTests {
                 .andExpect(status().isForbidden());
     }
 
+    /** Service catalogue management is ADMIN only (SC-02). */
+    @Test
+    void onlyAdminsCreateServicesAndManageCategories() throws Exception {
+        String category = "/api/v1/admin/service-categories/5b0e8f0e-7c1d-4b1e-9a43-1d2f0f6d1a01";
+        for (String token : java.util.List.of("receptionist", "administrator")) {
+            int expected = token.equals("administrator") ? 404 : 403;
+            String auth = "Bearer " + token;
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/admin/services")
+                    .header("Authorization", auth)).andExpect(status().is(expected));
+            mvc.perform(get("/api/v1/admin/service-categories").header("Authorization", auth))
+                    .andExpect(status().is(expected));
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/admin/service-categories")
+                    .header("Authorization", auth)).andExpect(status().is(expected));
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(category)
+                    .header("Authorization", auth)).andExpect(status().is(expected));
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(category)
+                    .header("Authorization", auth)).andExpect(status().is(expected));
+        }
+        mvc.perform(get("/api/v1/admin/service-categories")).andExpect(status().isUnauthorized());
+    }
+
     @Test
     void adminCanPassSecurityFilter() throws Exception {
         mvc.perform(get(BANNER).header("Authorization", "Bearer administrator"))

@@ -86,6 +86,41 @@ public class CmsException extends RuntimeException {
                 errors);
     }
 
+    /** A 400 that names the field, for example {@code categoryId} (SC-05). */
+    public static CmsException invalidField(String field, String message) {
+        return new CmsException(400, "VALIDATION_ERROR", message, List.of(Map.of("field", field, "message", message)));
+    }
+
+    public static CmsException serviceSlugTaken() {
+        return new CmsException(409, "SERVICE_SLUG_TAKEN", "Another service already uses this slug.",
+                List.of(Map.of("field", "slug", "message", "Choose a different slug.")));
+    }
+
+    public static CmsException categoryNotFound() {
+        return new CmsException(404, "CATEGORY_NOT_FOUND", "Category not found.");
+    }
+
+    public static CmsException categoryVersionMismatch() {
+        return new CmsException(412, "VERSION_MISMATCH", "Reload the category before saving.");
+    }
+
+    public static CmsException categorySlugTaken() {
+        return new CmsException(409, "CATEGORY_SLUG_TAKEN", "Another category already uses this slug.",
+                List.of(Map.of("field", "slug", "message", "Choose a different slug.")));
+    }
+
+    /** SC-09: move the services out first. {@code serviceCount} counts active and inactive services. */
+    public static CmsException categoryNotEmpty(long serviceCount) {
+        return new CmsException(409, "CATEGORY_NOT_EMPTY",
+                "Move this category's services to another category before deleting it.",
+                List.of(Map.of("field", "category", "serviceCount", serviceCount)));
+    }
+
+    /** SC-07: a category needs its name in every language. */
+    public static CmsException categoryTranslationMissing(Collection<Language> missing) {
+        return translationMissing(missing, "A category needs its name in every language.");
+    }
+
     public static CmsException serviceNotFound() {
         return new CmsException(404, "SERVICE_NOT_FOUND", "Service not found.");
     }

@@ -73,6 +73,28 @@ public class ClinicService {
     }
 
     /**
+     * A new service, always {@code INACTIVE} (SC-03): it becomes public through the activate route
+     * once every language has its text. Callers validate the values first.
+     */
+    public static ClinicService create(String slug, ServiceCategory category, int durationMinutes,
+            int bufferMinutes, BigDecimal priceUsd, BigDecimal originalPriceUsd, int sortOrder, Instant now) {
+        ClinicService service = new ClinicService();
+        service.id = UUID.randomUUID();
+        service.slug = slug;
+        service.category = category;
+        service.status = ServiceStatus.INACTIVE;
+        service.createdAt = now;
+        service.updateDetails(durationMinutes, bufferMinutes, priceUsd, originalPriceUsd, sortOrder, now);
+        return service;
+    }
+
+    /** Moves the service to another category (SC-05). Appointments and doctor links are unchanged. */
+    public void changeCategory(ServiceCategory newCategory, Instant now) {
+        category = newCategory;
+        updatedAt = now;
+    }
+
+    /**
      * Saves the editable fields (decision SA-02). Callers validate the values first. Always moves
      * {@code updatedAt}, so the row is dirty and {@code version} increases even when only the
      * translations changed.

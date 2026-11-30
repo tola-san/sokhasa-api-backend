@@ -608,9 +608,9 @@ paths:
       security:
         - BearerAuth: []
       operationId: createAdminService
-      summary: Create a service (proposed, SC-03 to SC-06)
+      summary: Create a service (SC-03 to SC-06)
       description: |
-        Proposed November 27, 2026 (Service catalogue management, SC). Not approved.
+        Approved November 30, 2026 (Service catalogue management, SC).
         Creates an INACTIVE service. The slug cannot be changed later. Activate it with
         PATCH /admin/services/{id}/activate once every language has its text and description.
       requestBody:
@@ -772,8 +772,8 @@ paths:
       security:
         - BearerAuth: []
       operationId: listAdminServiceCategories
-      summary: List service categories (proposed, SC-11)
-      description: Proposed November 27, 2026 (SC). Not approved. Ordered by sortOrder, English name, id.
+      summary: List service categories (SC-11)
+      description: Approved November 30, 2026 (SC). Ordered by sortOrder, English name, id.
       responses:
         '200':
           description: All categories
@@ -791,8 +791,8 @@ paths:
       security:
         - BearerAuth: []
       operationId: createAdminServiceCategory
-      summary: Create a service category (proposed, SC-07)
-      description: Proposed November 27, 2026 (SC). Not approved. A name is required in km, en and zh.
+      summary: Create a service category (SC-07)
+      description: Approved November 30, 2026 (SC). A name is required in km, en and zh.
       requestBody:
         required: true
         content:
@@ -835,8 +835,8 @@ paths:
       security:
         - BearerAuth: []
       operationId: getAdminServiceCategory
-      summary: Get one service category (proposed)
-      description: Proposed November 27, 2026 (SC). Not approved.
+      summary: Get one service category
+      description: Approved November 30, 2026 (SC).
       responses:
         '200':
           description: The category and its strong ETag
@@ -859,9 +859,9 @@ paths:
       security:
         - BearerAuth: []
       operationId: updateAdminServiceCategory
-      summary: Rename or reorder a service category (proposed, SC-07, SC-08)
+      summary: Rename or reorder a service category (SC-07, SC-08)
       description: |
-        Proposed November 27, 2026 (SC). Not approved. Languages not sent keep their saved name.
+        Approved November 30, 2026 (SC). Languages not sent keep their saved name.
         The slug cannot be changed.
       parameters:
         - $ref: '#/components/parameters/ServiceCategoryIfMatch'
@@ -899,8 +899,8 @@ paths:
       security:
         - BearerAuth: []
       operationId: deleteAdminServiceCategory
-      summary: Delete an empty service category (proposed, SC-09)
-      description: Proposed November 27, 2026 (SC). Not approved. Only a category with no services can be deleted.
+      summary: Delete an empty service category (SC-09)
+      description: Approved November 30, 2026 (SC). Only a category with no services can be deleted.
       parameters:
         - $ref: '#/components/parameters/ServiceCategoryIfMatch'
       responses:
@@ -2550,7 +2550,7 @@ components:
       name: If-Match
       in: header
       required: true
-      description: ETag from the latest category GET or write response (proposed, SC-08).
+      description: ETag from the latest category GET or write response (SC-08).
       schema:
         type: string
         example: '"0"'
@@ -2585,7 +2585,7 @@ components:
         type: string
         example: '"3"'
     ServiceCategoryETag:
-      description: Strong category version tag to send in If-Match (proposed, SC-08).
+      description: Strong category version tag to send in If-Match (SC-08).
       schema:
         type: string
         example: '"0"'
@@ -2663,13 +2663,13 @@ components:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
     ServiceCategoryNotFound:
-      description: Unknown or malformed category id (CATEGORY_NOT_FOUND, proposed)
+      description: Unknown or malformed category id (CATEGORY_NOT_FOUND)
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
     ServiceCategoryValidationError:
-      description: Invalid slug, sortOrder or name, duplicate or unknown languageCode, slug sent in a PUT, or malformed JSON (VALIDATION_ERROR, proposed)
+      description: Invalid slug, sortOrder or name, duplicate or unknown languageCode, slug sent in a PUT, or malformed JSON (VALIDATION_ERROR)
       content:
         application/problem+json:
           schema:
@@ -3553,7 +3553,7 @@ components:
         categoryId:
           type: string
           format: uuid
-          description: Proposed (SC-05). Moves the service to another existing category. Absent keeps the current one.
+          description: Approved (SC-05). Moves the service to another existing category. Absent keeps the current one.
         durationMinutes:
           type: integer
           minimum: 5
@@ -3582,7 +3582,7 @@ components:
             $ref: '#/components/schemas/AdminServiceText'
 
     AdminServiceCreate:
-      description: Proposed November 27, 2026 (SC-04, SC-06). Not approved.
+      description: Approved November 30, 2026 (SC-04, SC-06).
       type: object
       required: [slug, categoryId, durationMinutes, bufferMinutes, priceUsd, originalPriceUsd, sortOrder]
       properties:
@@ -3634,7 +3634,7 @@ components:
           maxLength: 120
 
     AdminServiceCategory:
-      description: Proposed November 27, 2026 (SC-07 to SC-10). Not approved.
+      description: Approved November 30, 2026 (SC-07 to SC-10).
       type: object
       required: [id, slug, sortOrder, version, serviceCount, activeServiceCount, updatedAt, translations]
       properties:
@@ -3684,7 +3684,7 @@ components:
             $ref: '#/components/schemas/AdminServiceCategory'
 
     AdminServiceCategoryCreate:
-      description: Proposed (SC-07). A name in km, en and zh is required.
+      description: Approved (SC-07). A name in km, en and zh is required.
       type: object
       required: [slug, sortOrder, translations]
       properties:
@@ -3705,7 +3705,7 @@ components:
             $ref: '#/components/schemas/AdminServiceCategoryName'
 
     AdminServiceCategoryUpdate:
-      description: Proposed (SC-07). Languages not sent keep their saved name; slug cannot be sent.
+      description: Approved (SC-07). Languages not sent keep their saved name; slug cannot be sent.
       type: object
       additionalProperties: false
       required: [sortOrder]
