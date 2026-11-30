@@ -40,6 +40,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 class ServiceCatalogueManagementPostgresTests {
 
+    /**
+     * Not one of the seeded slugs (V6 seeds laboratory-genetic-testing, among others), so a test
+     * category never collides with the seed data.
+     */
+    private static final String TEST_CATEGORY = "sc-test-category";
+
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> System.getenv("CLINIC_TEST_DATABASE_URL"));
@@ -111,7 +117,7 @@ class ServiceCatalogueManagementPostgresTests {
 
     @Test
     void movingAServiceChangesOnlyItsCategory() {
-        VersionedCategory target = categories.createCategory(category("laboratory-genetic-testing", 9));
+        VersionedCategory target = categories.createCategory(category(TEST_CATEGORY, 9));
         var service = services.listServices().getFirst();
 
         VersionedService moved = services.updateService(service.id().toString(), etag(service.version()),
@@ -119,8 +125,8 @@ class ServiceCatalogueManagementPostgresTests {
                         service.originalPriceUsd(), service.sortOrder(), List.of(),
                         target.data().id().toString(), null));
 
-        assertEquals("laboratory-genetic-testing", moved.data().categorySlug());
-        assertEquals("Laboratory & Genetic Testing", moved.data().categoryName());
+        assertEquals(TEST_CATEGORY, moved.data().categorySlug());
+        assertEquals("SC Test Category", moved.data().categoryName());
     }
 
     @Test
@@ -134,22 +140,22 @@ class ServiceCatalogueManagementPostgresTests {
     @Test
     void aCategoryNeedsEveryLanguage() {
         CmsException error = assertThrows(CmsException.class, () -> categories.createCategory(
-                new CategoryCreate("laboratory-genetic-testing", 5, List.of(new CategoryName("en", "Laboratory")))));
+                new CategoryCreate(TEST_CATEGORY, 5, List.of(new CategoryName("en", "Laboratory")))));
         assertEquals("TRANSLATION_MISSING", error.getType());
         assertEquals(0, jdbc.queryForObject(
-                "select count(*) from clinic.service_category where slug = 'laboratory-genetic-testing'", Integer.class));
+                "select count(*) from clinic.service_category where slug = ?", Integer.class, TEST_CATEGORY));
     }
 
     @Test
     void renamingOneLanguageKeepsTheOthersAndBumpsTheVersion() {
-        VersionedCategory created = categories.createCategory(category("laboratory-genetic-testing", 5));
+        VersionedCategory created = categories.createCategory(category(TEST_CATEGORY, 5));
         String id = created.data().id().toString();
 
         VersionedCategory renamed = categories.updateCategory(id, etag(created.version()),
                 new CategoryUpdate(5, List.of(new CategoryName("zh", "检验")), null));
 
         assertEquals(created.version() + 1, renamed.version());
-        assertEquals(List.of("មន្ទីរពិសោធន៍", "Laboratory & Genetic Testing", "检验"),
+        assertEquals(List.of("ប្រភេទសាកល្បង", "SC Test Category", "检验"),
                 renamed.data().translations().stream().map(CategoryName::name).toList());
         assertEquals("VERSION_MISMATCH", assertThrows(CmsException.class, () -> categories.updateCategory(id,
                 etag(created.version()), new CategoryUpdate(6, List.of(), null))).getType());
@@ -163,14 +169,14 @@ class ServiceCatalogueManagementPostgresTests {
                 () -> categories.deleteCategory(seeded.id().toString(), etag(seeded.version())));
         assertEquals("CATEGORY_NOT_EMPTY", notEmpty.getType());
 
-        VersionedCategory empty = categories.createCategory(category("laboratory-genetic-testing", 5));
+        VersionedCategory empty = categories.createCategory(category(TEST_CATEGORY, 5));
         categories.deleteCategory(empty.data().id().toString(), etag(empty.version()));
         assertFalse(categories.listCategories().stream().anyMatch(item -> item.id().equals(empty.data().id())));
     }
 
     @Test
     void aCategoryWithOnlyInactiveServicesShowsZeroActive() {
-        VersionedCategory created = categories.createCategory(category("laboratory-genetic-testing", 5));
+        VersionedCategory created = categories.createCategory(category(TEST_CATEGORY, 5));
         services.createService(create("genetic-testing", created.data().id().toString(), List.of()));
 
         AdminCategory listed = categories.listCategories().stream()
@@ -199,9 +205,9 @@ class ServiceCatalogueManagementPostgresTests {
 
     private static CategoryCreate category(String slug, int sortOrder) {
         return new CategoryCreate(slug, sortOrder, List.of(
-                new CategoryName("km", "មន្ទីរពិសោធន៍"),
-                new CategoryName("en", "Laboratory & Genetic Testing"),
-                new CategoryName("zh", "医学检验")));
+                new CategoryName("km", "ប្រភេទសាកល្បង"),
+                new CategoryName("en", "SC Test Category"),
+                new CategoryName("zh", "测试类别")));
     }
 
     private static String etag(long version) {
