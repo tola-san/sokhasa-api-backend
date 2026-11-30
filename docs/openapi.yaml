@@ -601,7 +601,7 @@ paths:
         '401':
           description: Missing or invalid bearer token
         '403':
-          description: Caller lacks the ADMIN role
+          description: Caller lacks the ADMIN or RECEPTION role
     post:
       tags:
         - Admin Services
@@ -2077,7 +2077,7 @@ paths:
         - BearerAuth: []
       operationId: getManagedDoctor
       summary: Read a doctor and ETag
-      description: ADMIN only. Times use Asia/Phnom_Penh. Responses use Cache-Control no-store.
+      description: ADMIN or RECEPTION (WH-05). Times use Asia/Phnom_Penh. Responses use Cache-Control no-store.
       parameters:
         - $ref: '#/components/parameters/DoctorId'
       responses:
@@ -2107,7 +2107,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
         '403':
-          description: Clinic Admin required
+          description: Clinic Admin or Reception required
           content:
             application/problem+json:
               schema:
@@ -2196,7 +2196,7 @@ paths:
         - BearerAuth: []
       operationId: listDoctorBookingWindows
       summary: List working windows in a date range of at most 62 days
-      description: ADMIN only. Times use Asia/Phnom_Penh. Responses use Cache-Control no-store.
+      description: ADMIN or RECEPTION (WH-01, WH-02). Times use Asia/Phnom_Penh. Responses use Cache-Control no-store.
       parameters:
         - $ref: '#/components/parameters/DoctorId'
         - name: from
@@ -2243,7 +2243,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
         '403':
-          description: Clinic Admin required
+          description: Clinic Admin or Reception required
           content:
             application/problem+json:
               schema:
@@ -2266,7 +2266,7 @@ paths:
         - BearerAuth: []
       operationId: createDoctorBookingWindow
       summary: Create a verified service working window
-      description: ADMIN only. Times use Asia/Phnom_Penh. Responses use Cache-Control no-store.
+      description: ADMIN or RECEPTION (WH-01, WH-02). Times use Asia/Phnom_Penh. Responses use Cache-Control no-store.
       parameters:
         - $ref: '#/components/parameters/DoctorId'
       requestBody:
@@ -2306,7 +2306,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
         '403':
-          description: Clinic Admin required
+          description: Clinic Admin or Reception required
           content:
             application/problem+json:
               schema:
@@ -2331,7 +2331,7 @@ paths:
         - BearerAuth: []
       operationId: getDoctorBookingWindow
       summary: Read a working window and ETag
-      description: ADMIN only. Times use Asia/Phnom_Penh. Responses use Cache-Control no-store.
+      description: ADMIN or RECEPTION (WH-01, WH-02). Times use Asia/Phnom_Penh. Responses use Cache-Control no-store.
       parameters:
         - $ref: '#/components/parameters/DoctorId'
         - $ref: '#/components/parameters/BookingWindowId'
@@ -2362,7 +2362,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
         '403':
-          description: Clinic Admin required
+          description: Clinic Admin or Reception required
           content:
             application/problem+json:
               schema:
@@ -2385,7 +2385,7 @@ paths:
         - BearerAuth: []
       operationId: updateDoctorBookingWindow
       summary: Replace an unused working window
-      description: ADMIN only. Times use Asia/Phnom_Penh. Responses use Cache-Control no-store.
+      description: ADMIN or RECEPTION (WH-01, WH-02). Times use Asia/Phnom_Penh. Responses use Cache-Control no-store.
       parameters:
         - $ref: '#/components/parameters/DoctorId'
         - $ref: '#/components/parameters/BookingWindowId'
@@ -2423,7 +2423,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
         '403':
-          description: Clinic Admin required
+          description: Clinic Admin or Reception required
           content:
             application/problem+json:
               schema:
@@ -2450,7 +2450,7 @@ paths:
         - BearerAuth: []
       operationId: deleteDoctorBookingWindow
       summary: Delete an unused working window
-      description: ADMIN only. Times use Asia/Phnom_Penh. Responses use Cache-Control no-store.
+      description: ADMIN or RECEPTION (WH-01, WH-02). Times use Asia/Phnom_Penh. Responses use Cache-Control no-store.
       parameters:
         - $ref: '#/components/parameters/DoctorId'
         - $ref: '#/components/parameters/BookingWindowId'
@@ -2471,7 +2471,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
         '403':
-          description: Clinic Admin required
+          description: Clinic Admin or Reception required
           content:
             application/problem+json:
               schema:

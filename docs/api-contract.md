@@ -2491,3 +2491,53 @@ Errors use the CMS problem-details body.
    [packages revision](#packages-and-package-booking---revision-november-19-2026)? This revision does not decide.
 3. Should detail-page content (overview, benefits, procedure, FAQs) move to the API in a later
    revision, so the website no longer bundles any service text? This revision keeps it out of scope (SC-13).
+
+## Reception working hours - revision, approved November 30, 2026
+
+> **Status:** Approved by the Team Lead on November 30, 2026, including decisions WH-01 to WH-06.
+> Changes route access only. Proposal and background: `docs/proposals/reception-working-hours.md`
+> in the frontend repository. Builds on the [doctor and schedule management](#doctor-and-schedule-management---implementation-revision-november-19-2026)
+> revision, whose rules (WH-04) are unchanged. No role, appointment status or transition is added.
+
+### Why
+
+Reception books patients, assigns the doctor on confirm and follows today's doctors on duty, so it
+keeps doctors' day-to-day working hours (leave, swaps, extra sessions). The Clinic Admin keeps the
+doctor records and public profiles.
+
+### Approved decisions
+
+| ID | Decision | Answer |
+| --- | --- | --- |
+| WH-01 | Who manages working hours | `RECEPTION` may list, create, read, replace and delete booking windows. |
+| WH-02 | Admin access | `ADMIN` keeps the same access as a backup. The admin portal shows the hours read-only; reception edits them. |
+| WH-03 | Doctor records and profiles | Unchanged: create, update, status, `GET /admin/doctors/manage`, profile and photo routes stay `ADMIN` only. |
+| WH-04 | Window rules | Unchanged from the doctor and schedule management revision: dated windows inside the booking window, active doctor and service, a window fits one service duration plus buffer, `409 BOOKING_WINDOW_OVERLAP`, `409 SCHEDULE_IN_USE`, `If-Match` on writes, existing doctor and window locks. |
+| WH-05 | Reads for the editor | `RECEPTION` may `GET /admin/doctors/{id}` and `GET /admin/services` (the list), read only. Every other service route stays `ADMIN` only (SA-01). |
+| WH-06 | Audit | No new column for the MVP; window rows keep their current fields. |
+| WH-07 | Deactivating doctors | Not given to reception; it removes that doctor's windows instead. |
+
+### Route access
+
+| Method | Route | Access |
+| --- | --- | --- |
+| GET | /api/v1/admin/doctors | `ADMIN`, `RECEPTION` (unchanged) |
+| GET | /api/v1/admin/doctors/{id} | `ADMIN`, `RECEPTION` (was `ADMIN`) |
+| GET, POST | /api/v1/admin/doctors/{id}/booking-windows | `ADMIN`, `RECEPTION` (was `ADMIN`) |
+| GET, PUT, DELETE | /api/v1/admin/doctors/{id}/booking-windows/{windowId} | `ADMIN`, `RECEPTION` (was `ADMIN`) |
+| GET | /api/v1/admin/services | `ADMIN`, `RECEPTION` (was `ADMIN`) |
+| POST, PUT | /api/v1/admin/doctors, /api/v1/admin/doctors/{id} | `ADMIN` (unchanged) |
+| GET | /api/v1/admin/doctors/manage | `ADMIN` (unchanged) |
+| GET, PUT, DELETE | /api/v1/admin/doctors/{id}/profile, /image | `ADMIN` (unchanged) |
+
+`{id}` matches doctor UUIDs only, so fixed paths such as `/manage` keep their own rule.
+
+### Acceptance cases
+
+| Case | Expected |
+| --- | --- |
+| Reception lists, creates, edits or deletes a window | Same responses as admin today |
+| Reception edits a window a booking already uses | `409 SCHEDULE_IN_USE`, nothing saved |
+| Reception tries `PUT /admin/doctors/{id}`, the profile or photo routes, or `GET /admin/doctors/manage` | `403` |
+| Reception reads `GET /admin/services` | `200`; any other service route `403` |
+| Admin edits a window | `200` (WH-02) |

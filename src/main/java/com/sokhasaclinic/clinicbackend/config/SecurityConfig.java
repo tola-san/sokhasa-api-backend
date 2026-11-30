@@ -58,6 +58,27 @@ public class SecurityConfig {
     };
 
     /**
+     * A doctor id in a route: hex groups joined by hyphens, as in a UUID, so fixed paths such as
+     * {@code /manage} never match. No {@code {n}} quantifiers: braces would end the path variable.
+     */
+    private static final String DOCTOR_ID = "{id:[0-9a-fA-F]+(?:-[0-9a-fA-F]+)+}";
+
+    /**
+     * Reception manages doctors' working hours (WH-01, approved November 30, 2026), every method.
+     * Admin keeps access as a backup (WH-02). Doctor records and profiles stay ADMIN only (WH-03).
+     */
+    static final String[] WORKING_HOURS_ROUTES = {
+            "/api/v1/admin/doctors/" + DOCTOR_ID + "/booking-windows",
+            "/api/v1/admin/doctors/" + DOCTOR_ID + "/booking-windows/**",
+    };
+
+    /** What the working-hours editor reads (WH-05): the doctor and the service names. GET only. */
+    static final String[] WORKING_HOURS_READS = {
+            "/api/v1/admin/doctors/" + DOCTOR_ID,
+            "/api/v1/admin/services",
+    };
+
+    /**
      * The only filter chain for the application. It has no security matcher, so it covers every
      * request, and it denies by default: a new controller stays unreachable until a rule here
      * grants access to it.
@@ -82,6 +103,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/admin/doctors").hasRole("ADMIN")
                         // Reception works appointments as well as admins (AP-07).
                         .requestMatchers(RECEPTION_ROUTES).hasAnyRole("ADMIN", "RECEPTION")
+                        // Reception manages working hours (WH-01 to WH-05); doctor edits stay ADMIN.
+                        .requestMatchers(WORKING_HOURS_ROUTES).hasAnyRole("ADMIN", "RECEPTION")
+                        .requestMatchers(HttpMethod.GET, WORKING_HOURS_READS).hasAnyRole("ADMIN", "RECEPTION")
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         // Add new role rules above this line, most specific first.
                         .anyRequest().denyAll())
