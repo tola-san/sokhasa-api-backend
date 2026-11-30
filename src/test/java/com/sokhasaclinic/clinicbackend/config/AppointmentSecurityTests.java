@@ -81,7 +81,7 @@ class AppointmentSecurityTests {
 
     @Test
     void receptionStillCannotUseOtherAdminRoutes() throws Exception {
-        mvc.perform(get("/api/v1/admin/services").header("Authorization", "Bearer receptionist"))
+        mvc.perform(get("/api/v1/admin/services/3f1c2a4e-8b7d-4c1a-9e2f-5d6b7a8c9d01").header("Authorization", "Bearer receptionist"))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/admin/doctors/new").header("Authorization", "Bearer receptionist"))
                 .andExpect(status().isForbidden());
@@ -95,6 +95,7 @@ class AppointmentSecurityTests {
         mvc.perform(post("/api/v1/public/appointments/123")).andExpect(status().isUnauthorized());
     }
 
+    /** Doctor records and profiles stay ADMIN only (WH-03); the active list stays shared. */
     @Test
     void doctorManagementIsAdminOnlyWhileTheActiveListStaysShared() throws Exception {
         String doctor = "/api/v1/admin/doctors/3f1c2a4e-8b7d-4c1a-9e2f-5d6b7a8c9d01";
@@ -104,13 +105,47 @@ class AppointmentSecurityTests {
             mvc.perform(post("/api/v1/admin/doctors").header("Authorization", auth)).andExpect(status().is(expected));
             mvc.perform(get("/api/v1/admin/doctors/manage").header("Authorization", auth)).andExpect(status().is(expected));
             mvc.perform(put(doctor).header("Authorization", auth)).andExpect(status().is(expected));
-            mvc.perform(post(doctor + "/booking-windows").header("Authorization", auth)).andExpect(status().is(expected));
-            mvc.perform(delete(doctor + "/booking-windows/3f1c2a4e-8b7d-4c1a-9e2f-5d6b7a8c9d02")
-                    .header("Authorization", auth)).andExpect(status().is(expected));
+            mvc.perform(get("/api/v1/admin/doctors/3f1c2a4e-8b7d-4c1a-9e2f-5d6b7a8c9d01/profile").header("Authorization", auth))
+                    .andExpect(status().is(expected));
+            mvc.perform(put(doctor + "/profile").header("Authorization", auth)).andExpect(status().is(expected));
+            mvc.perform(put(doctor + "/image").header("Authorization", auth)).andExpect(status().is(expected));
             mvc.perform(get("/api/v1/admin/doctors").header("Authorization", auth)).andExpect(status().isNotFound());
         }
         mvc.perform(post("/api/v1/admin/doctors")).andExpect(status().isUnauthorized());
-        mvc.perform(get(doctor + "/booking-windows")).andExpect(status().isUnauthorized());
+    }
+
+    /** Reception manages working hours; admin keeps access as a backup (WH-01, WH-02). */
+    @Test
+    void receptionAndAdminManageWorkingHours() throws Exception {
+        String windows = "/api/v1/admin/doctors/3f1c2a4e-8b7d-4c1a-9e2f-5d6b7a8c9d01/booking-windows";
+        String window = windows + "/3f1c2a4e-8b7d-4c1a-9e2f-5d6b7a8c9d02";
+        for (String token : List.of("receptionist", "administrator")) {
+            String auth = "Bearer " + token;
+            mvc.perform(get(windows).header("Authorization", auth)).andExpect(status().isNotFound());
+            mvc.perform(post(windows).header("Authorization", auth)).andExpect(status().isNotFound());
+            mvc.perform(get(window).header("Authorization", auth)).andExpect(status().isNotFound());
+            mvc.perform(put(window).header("Authorization", auth)).andExpect(status().isNotFound());
+            mvc.perform(delete(window).header("Authorization", auth)).andExpect(status().isNotFound());
+        }
+        mvc.perform(get(windows)).andExpect(status().isUnauthorized());
+        mvc.perform(post(windows)).andExpect(status().isUnauthorized());
+    }
+
+    /** The editor's reads (WH-05) are GET only; writes to the same paths stay ADMIN. */
+    @Test
+    void receptionReadsTheDoctorAndServicesButCannotChangeThem() throws Exception {
+        String doctor = "/api/v1/admin/doctors/3f1c2a4e-8b7d-4c1a-9e2f-5d6b7a8c9d01";
+        String reception = "Bearer receptionist";
+        mvc.perform(get(doctor).header("Authorization", reception)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/admin/services").header("Authorization", reception)).andExpect(status().isNotFound());
+        mvc.perform(put(doctor).header("Authorization", reception)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/admin/services").header("Authorization", reception)).andExpect(status().isForbidden());
+        mvc.perform(patch("/api/v1/admin/services/3f1c2a4e-8b7d-4c1a-9e2f-5d6b7a8c9d01/activate").header("Authorization", reception))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/doctors/manage").header("Authorization", reception)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/doctors/not-a-uuid/booking-windows").header("Authorization", reception))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(doctor)).andExpect(status().isUnauthorized());
     }
 
     @TestConfiguration(proxyBeanMethods = false)
