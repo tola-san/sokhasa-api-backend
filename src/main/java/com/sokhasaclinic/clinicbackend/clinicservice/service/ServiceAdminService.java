@@ -1,16 +1,19 @@
 package com.sokhasaclinic.clinicbackend.clinicservice.service;
 
 import com.sokhasaclinic.clinicbackend.clinicservice.dto.AdminServiceDtos.AdminService;
+import com.sokhasaclinic.clinicbackend.clinicservice.dto.AdminServiceDtos.AdminServiceCreate;
 import com.sokhasaclinic.clinicbackend.clinicservice.dto.AdminServiceDtos.AdminServiceText;
 import com.sokhasaclinic.clinicbackend.clinicservice.dto.AdminServiceDtos.AdminServiceUpdate;
 import com.sokhasaclinic.clinicbackend.clinicservice.dto.AdminServiceDtos.ServiceImageAltText;
 import com.sokhasaclinic.clinicbackend.clinicservice.dto.AdminServiceDtos.VersionedService;
 import com.sokhasaclinic.clinicbackend.clinicservice.model.ClinicService;
 import com.sokhasaclinic.clinicbackend.clinicservice.model.ClinicServiceTranslation;
+import com.sokhasaclinic.clinicbackend.clinicservice.model.ServiceCategory;
 import com.sokhasaclinic.clinicbackend.clinicservice.model.ServiceCategoryTranslation;
 import com.sokhasaclinic.clinicbackend.clinicservice.model.ServiceStatus;
 import com.sokhasaclinic.clinicbackend.clinicservice.repository.ClinicServiceRepository;
 import com.sokhasaclinic.clinicbackend.clinicservice.repository.ClinicServiceTranslationRepository;
+import com.sokhasaclinic.clinicbackend.clinicservice.repository.ServiceCategoryRepository;
 import com.sokhasaclinic.clinicbackend.clinicservice.repository.ServiceCategoryTranslationRepository;
 import com.sokhasaclinic.clinicbackend.cms.exception.CmsException;
 import com.sokhasaclinic.clinicbackend.cms.model.CmsMedia;
@@ -34,6 +37,7 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -42,7 +46,9 @@ import org.springframework.web.multipart.MultipartFile;
 /**
  * Admin editing of the seeded services (phase 1, approved November 18, 2026, decisions SA-01 to
  * SA-10): text in each language, duration, buffer, prices, order and active status. Images and their
- * alt text follow the service image decisions (SI-01 to SI-07). Slug and category are not edited (SA-03).
+ * alt text follow the service image decisions (SI-01 to SI-07). Service catalogue management (SC-03 to
+ * SC-06, approved November 30, 2026) adds creating services and moving them between categories; the
+ * slug is still never edited (SA-03).
  */
 @Service
 public class ServiceAdminService {
@@ -55,6 +61,7 @@ public class ServiceAdminService {
     private final ClinicServiceRepository serviceRepository;
     private final ClinicServiceTranslationRepository translationRepository;
     private final ServiceCategoryTranslationRepository categoryTranslationRepository;
+    private final ServiceCategoryRepository categoryRepository;
     private final MediaRepository mediaRepository;
     private final MediaStorage mediaStorage;
     private final MediaService mediaService;
@@ -67,19 +74,22 @@ public class ServiceAdminService {
             ClinicServiceRepository serviceRepository,
             ClinicServiceTranslationRepository translationRepository,
             ServiceCategoryTranslationRepository categoryTranslationRepository,
+            ServiceCategoryRepository categoryRepository,
             MediaRepository mediaRepository,
             MediaStorage mediaStorage,
             MediaService mediaService,
             MediaCleanupService mediaCleanupService,
             TransactionTemplate transactionTemplate) {
-        this(serviceRepository, translationRepository, categoryTranslationRepository, mediaRepository,
-                mediaStorage, mediaService, mediaCleanupService, transactionTemplate, Clock.systemUTC());
+        this(serviceRepository, translationRepository, categoryTranslationRepository, categoryRepository,
+                mediaRepository, mediaStorage, mediaService, mediaCleanupService, transactionTemplate,
+                Clock.systemUTC());
     }
 
     ServiceAdminService(
             ClinicServiceRepository serviceRepository,
             ClinicServiceTranslationRepository translationRepository,
             ServiceCategoryTranslationRepository categoryTranslationRepository,
+            ServiceCategoryRepository categoryRepository,
             MediaRepository mediaRepository,
             MediaStorage mediaStorage,
             MediaService mediaService,
@@ -89,6 +99,7 @@ public class ServiceAdminService {
         this.serviceRepository = serviceRepository;
         this.translationRepository = translationRepository;
         this.categoryTranslationRepository = categoryTranslationRepository;
+        this.categoryRepository = categoryRepository;
         this.mediaRepository = mediaRepository;
         this.mediaStorage = mediaStorage;
         this.mediaService = mediaService;
@@ -122,10 +133,52 @@ public class ServiceAdminService {
         return versioned(service);
     }
 
+    /**
+     * Creates an {@code INACTIVE} service (SC-03) with a permanent, unique slug (SC-04) in an existing
+     * category. Zero to three languages; images are added afterwards (SI), so alt text is refused.
+     */
+    @Transactional
+    public VersionedService createService(AdminServiceCreate create) {
+        if (create == null) {
+            throw CmsException.invalid("A service body is required.");
+        }
+        String slug = CatalogRules.slug(create.slug());
+        ServiceCategory category = category(create.categoryId());
+        checkPrices(create.priceUsd(), create.originalPriceUsd());
+        Map<Language, AdminServiceText> sent = cleanTranslations(create.translations());
+        if (sent.values().stream().anyMatch(text -> text.imageAltText() != null)) {
+            throw CmsException.invalidField("imageAltText", "Add alt text with the image, after creating the service.");
+        }
+        if (serviceRepository.existsBySlug(slug)) {
+            throw CmsException.serviceSlugTaken();
+        }
+
+        ClinicService service;
+        try {
+            service = serviceRepository.saveAndFlush(ClinicService.create(slug, category, create.durationMinutes(),
+                    create.bufferMinutes(), scaled(create.priceUsd()), scaled(create.originalPriceUsd()),
+                    create.sortOrder(), Instant.now(clock)));
+        } catch (DataIntegrityViolationException e) {
+            // Another request took the slug between the check and the insert (SC-12).
+            throw CmsException.serviceSlugTaken();
+        }
+        UUID serviceId = service.getId();
+        Map<Language, ClinicServiceTranslation> saved = new EnumMap<>(Language.class);
+        sent.forEach((language, text) -> saved.put(language, translationRepository.save(
+                new ClinicServiceTranslation(serviceId, language, text.name(), text.shortDescription()))));
+        translationRepository.flush();
+        return versioned(service, saved);
+    }
+
     @Transactional
     public VersionedService updateService(String id, String ifMatch, AdminServiceUpdate update) {
         long expectedVersion = parseIfMatch(ifMatch);
         ClinicService service = loadForUpdate(id, expectedVersion);
+        if (update.slug() != null) {
+            throw CmsException.invalidField("slug", "A service's slug cannot be changed.");
+        }
+        // SC-05: absent keeps the category; an unknown one is a 400 on categoryId.
+        ServiceCategory newCategory = update.categoryId() == null ? null : category(update.categoryId());
 
         checkPrices(update.priceUsd(), update.originalPriceUsd());
         Map<Language, AdminServiceText> sent = cleanTranslations(update.translations());
@@ -156,8 +209,12 @@ public class ServiceAdminService {
                 }
             }
         });
+        Instant now = Instant.now(clock);
+        if (newCategory != null && !newCategory.getId().equals(service.getCategory().getId())) {
+            service.changeCategory(newCategory, now);
+        }
         service.updateDetails(update.durationMinutes(), update.bufferMinutes(), scaled(update.priceUsd()),
-                scaled(update.originalPriceUsd()), update.sortOrder(), Instant.now(clock));
+                scaled(update.originalPriceUsd()), update.sortOrder(), now);
         serviceRepository.saveAndFlush(service);
         return versioned(service, saved);
     }
@@ -307,6 +364,18 @@ public class ServiceAdminService {
             throw CmsException.serviceVersionMismatch();
         }
         return service;
+    }
+
+    /** An existing category, or a 400 on {@code categoryId} (SC-05, SC-06). */
+    private ServiceCategory category(String categoryId) {
+        UUID id;
+        try {
+            id = UUID.fromString(categoryId);
+        } catch (IllegalArgumentException | NullPointerException e) {
+            throw CmsException.invalidField("categoryId", "categoryId must be an existing category.");
+        }
+        return categoryRepository.findById(id)
+                .orElseThrow(() -> CmsException.invalidField("categoryId", "categoryId must be an existing category."));
     }
 
     private static UUID parseId(String id) {

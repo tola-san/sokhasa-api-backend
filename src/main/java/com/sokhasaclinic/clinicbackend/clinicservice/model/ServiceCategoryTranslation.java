@@ -1,10 +1,12 @@
 package com.sokhasaclinic.clinicbackend.clinicservice.model;
 
+import com.sokhasaclinic.clinicbackend.common.i18n.Language;
 import jakarta.persistence.AttributeOverride;
 import jakarta.persistence.Column;
 import jakarta.persistence.EmbeddedId;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
+import java.util.UUID;
 import lombok.Getter;
 
 /** Category name in one language. */
@@ -21,5 +23,15 @@ public class ServiceCategoryTranslation {
     private String name;
 
     protected ServiceCategoryTranslation() {
+    }
+
+    public ServiceCategoryTranslation(UUID categoryId, Language language, String name) {
+        this.id = new TranslationId(categoryId, language.code());
+        this.name = name;
+    }
+
+    /** Callers trim and validate the name first. */
+    public void rename(String newName) {
+        name = newName;
     }
 }

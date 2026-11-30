@@ -9,9 +9,13 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-/** Category names, one row per category and language. Read-only in phase 1. */
+/** Category names, one row per category and language. */
 public interface ServiceCategoryTranslationRepository
         extends JpaRepository<ServiceCategoryTranslation, TranslationId> {
+
+    /** Every language of the given categories. */
+    @Query("select t from ServiceCategoryTranslation t where t.id.ownerId in :categoryIds")
+    List<ServiceCategoryTranslation> findByCategoryIds(@Param("categoryIds") Collection<UUID> categoryIds);
 
     @Query("""
             select t from ServiceCategoryTranslation t

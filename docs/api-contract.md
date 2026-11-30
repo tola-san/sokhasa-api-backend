@@ -2300,8 +2300,11 @@ No new codes. Problem-details body as for the banner.
 
 ## Service catalogue management - revision, November 27, 2026
 
-> **Status:** Proposed for Team Lead review (SC-01 to SC-14). Not approved; do not implement
-> until it is. Adds the phase 2 items that [admin service editing](#admin-service-editing-phase-1--approved-november-18-2026)
+> **Status:** Approved by the Team Lead on November 30, 2026, including SC-01 to SC-14 as written,
+> with open question 1 answered "no" (services are deactivated, never deleted) and SC-14 accepted.
+> **Until the public catalogue revision (PC) is approved**, the service fields are those of SA-02:
+> `description` and `preparation` (PC-03) are not part of the create or update body yet, and
+> activation keeps the SA-06 rule (name and short description in every language). Adds the phase 2 items that [admin service editing](#admin-service-editing-phase-1--approved-november-18-2026)
 > left **After MVP**: creating services and managing categories. Builds on SA-01 to SA-10,
 > SI-01 to SI-07 and PC-01 to PC-08. Roles, appointment and visit transitions, and receptionist
 > approval are unchanged. No doctor login is introduced. Deleting a service stays out of scope.
@@ -2484,8 +2487,8 @@ Errors use the CMS problem-details body.
 
 ### Open questions for the Team Lead
 
-1. Should the admin be able to permanently delete a service that has never been booked? This
-   revision says no: deactivate only.
+1. *Answered November 30, 2026: no.* Should the admin be able to permanently delete a service
+   that has never been booked? This revision says no: deactivate only.
 2. Should the poster's packages (Anti-aging, Annual Health Check-up, Cancer Screening, Genetic
    Testing) be created as services now, or wait for the
    [packages revision](#packages-and-package-booking---revision-november-19-2026)? This revision does not decide.

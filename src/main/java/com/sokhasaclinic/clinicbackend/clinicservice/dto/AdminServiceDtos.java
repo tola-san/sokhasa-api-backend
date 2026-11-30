@@ -57,8 +57,35 @@ public final class AdminServiceDtos {
     ) {
     }
 
-    /** {@code PUT /api/v1/admin/services/{id}}. Languages not sent keep their saved text (SA-05). */
+    /**
+     * {@code PUT /api/v1/admin/services/{id}}. Languages not sent keep their saved text (SA-05).
+     * {@code categoryId} moves the service to another category; absent keeps it (SC-05). {@code slug}
+     * cannot be changed (SA-03, SC-04): it is only read so that sending it is a 400.
+     */
     public record AdminServiceUpdate(
+            @NotNull @Min(5) @Max(480) Integer durationMinutes,
+            @NotNull @Min(0) @Max(60) Integer bufferMinutes,
+            @DecimalMin("0.00") @Digits(integer = 8, fraction = 2) BigDecimal priceUsd,
+            @DecimalMin("0.00") @Digits(integer = 8, fraction = 2) BigDecimal originalPriceUsd,
+            @NotNull @Min(0) @Max(9999) Integer sortOrder,
+            @Size(max = 3) List<@Valid @NotNull AdminServiceText> translations,
+            String categoryId,
+            String slug
+    ) {
+        /** The phase 1 body: no category change. */
+        public AdminServiceUpdate(Integer durationMinutes, Integer bufferMinutes, BigDecimal priceUsd,
+                BigDecimal originalPriceUsd, Integer sortOrder, List<AdminServiceText> translations) {
+            this(durationMinutes, bufferMinutes, priceUsd, originalPriceUsd, sortOrder, translations, null, null);
+        }
+    }
+
+    /**
+     * {@code POST /api/v1/admin/services} (SC-03, SC-06): the update fields plus the permanent
+     * {@code slug} and the {@code categoryId}. Zero to three languages; the service starts inactive.
+     */
+    public record AdminServiceCreate(
+            String slug,
+            String categoryId,
             @NotNull @Min(5) @Max(480) Integer durationMinutes,
             @NotNull @Min(0) @Max(60) Integer bufferMinutes,
             @DecimalMin("0.00") @Digits(integer = 8, fraction = 2) BigDecimal priceUsd,

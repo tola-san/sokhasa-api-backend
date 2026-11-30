@@ -1,12 +1,14 @@
 package com.sokhasaclinic.clinicbackend.clinicservice.controller;
 
 import com.sokhasaclinic.clinicbackend.clinicservice.dto.AdminServiceDtos.AdminService;
+import com.sokhasaclinic.clinicbackend.clinicservice.dto.AdminServiceDtos.AdminServiceCreate;
 import com.sokhasaclinic.clinicbackend.clinicservice.dto.AdminServiceDtos.AdminServiceUpdate;
 import com.sokhasaclinic.clinicbackend.clinicservice.dto.AdminServiceDtos.VersionedService;
 import com.sokhasaclinic.clinicbackend.clinicservice.model.ServiceStatus;
 import com.sokhasaclinic.clinicbackend.clinicservice.service.ServiceAdminService;
 import com.sokhasaclinic.clinicbackend.cms.dto.ApiResponse;
 import jakarta.validation.Valid;
+import java.net.URI;
 import java.util.List;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -18,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -25,8 +28,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Admin editing of clinic services (phase 1). {@code /api/v1/admin/**} requires the ADMIN role
- * (SecurityConfig, decisions SA-01 and SA-09). Every write needs {@code If-Match}.
+ * Admin editing of clinic services (phase 1) and creating them (SC-03 to SC-06). Writes require the
+ * ADMIN role (SecurityConfig, decisions SA-01, SA-09 and SC-02). Every edit needs {@code If-Match}.
  */
 @RestController
 @RequestMapping("/api/v1/admin/services")
@@ -43,6 +46,16 @@ public class AdminServiceController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(new ApiResponse<>(adminService.listServices()));
+    }
+
+    /** SC-03: the new service starts INACTIVE; it gets {@code ETag: "0"} and a Location. */
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ApiResponse<AdminService>> createService(@Valid @RequestBody AdminServiceCreate create) {
+        VersionedService created = adminService.createService(create);
+        return ResponseEntity.created(URI.create("/api/v1/admin/services/" + created.data().id()))
+                .eTag("\"" + created.version() + "\"")
+                .cacheControl(CacheControl.noStore())
+                .body(new ApiResponse<>(created.data()));
     }
 
     /** {@code id} is a String so a malformed id is a 404, not a 400. */

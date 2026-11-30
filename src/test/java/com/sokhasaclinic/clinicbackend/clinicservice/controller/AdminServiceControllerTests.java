@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -183,6 +184,42 @@ class AdminServiceControllerTests {
         mvc.perform(delete(SERVICES + "/" + ID + "/image").header("If-Match", "\"4\""))
                 .andExpect(status().isOk())
                 .andExpect(header().string("ETag", "\"5\""));
+    }
+
+    /** SC-03: a created service answers 201 with its Location and ETag "0". */
+    @Test
+    void createReturnsTheNewInactiveServiceWithItsLocation() throws Exception {
+        when(service.createService(any())).thenReturn(new VersionedService(body(0), 0));
+
+        mvc.perform(post(SERVICES).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"slug":"internal-medicine","categoryId":"5b0e8f0e-7c1d-4b1e-9a43-1d2f0f6d1a01",
+                         "durationMinutes":30,"bufferMinutes":10,"priceUsd":null,"originalPriceUsd":null,"sortOrder":1,
+                         "translations":[{"languageCode":"en","name":"Internal Medicine","shortDescription":"Care."}]}
+                        """))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Location", "/api/v1/admin/services/" + ID))
+                .andExpect(header().string("ETag", "\"0\""))
+                .andExpect(header().string("Cache-Control", "no-store"));
+    }
+
+    @Test
+    void createChecksTheNumbersBeforeTheService() throws Exception {
+        mvc.perform(post(SERVICES).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"slug\":\"internal-medicine\",\"durationMinutes\":2,\"bufferMinutes\":0,\"sortOrder\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value("VALIDATION_ERROR"));
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void aTakenSlugIsAConflict() throws Exception {
+        when(service.createService(any())).thenThrow(CmsException.serviceSlugTaken());
+
+        mvc.perform(post(SERVICES).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"slug\":\"internal-medicine\",\"durationMinutes\":30,\"bufferMinutes\":0,\"sortOrder\":1}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value("SERVICE_SLUG_TAKEN"))
+                .andExpect(jsonPath("$.errors[0].field").value("slug"));
     }
 
     private static AdminService body(long version) {

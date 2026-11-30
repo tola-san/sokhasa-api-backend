@@ -46,6 +46,22 @@ public interface ClinicServiceRepository extends JpaRepository<ClinicService, UU
     @Query("select s from ClinicService s join fetch s.category where s.id = :id")
     Optional<ClinicService> findForAdmin(@Param("id") UUID id);
 
+    boolean existsBySlug(String slug);
+
+    /**
+     * Per category: how many services it has, and how many of them are active (SC-09, SC-10).
+     * Categories without services are absent.
+     */
+    @Query("""
+            select new com.sokhasaclinic.clinicbackend.clinicservice.repository.CategoryServiceCount(
+                s.category.id, count(s),
+                sum(case when s.status = com.sokhasaclinic.clinicbackend.clinicservice.model.ServiceStatus.ACTIVE
+                    then 1 else 0 end))
+            from ClinicService s
+            group by s.category.id
+            """)
+    List<CategoryServiceCount> countByCategory();
+
     /**
      * Locks the row for an edit, so the version check and the save see the same row and two
      * admins saving at once are serialised: the second then fails the version check (412).
