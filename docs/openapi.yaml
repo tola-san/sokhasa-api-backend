@@ -1481,6 +1481,70 @@ paths:
           description: Missing or invalid bearer token
         '403':
           description: Caller has neither the ADMIN nor the RECEPTION role
+    post:
+      tags:
+        - Reception
+      security:
+        - BearerAuth: []
+      operationId: createReceptionBooking
+      summary: Reception books a phone or walk-in patient; starts as CONFIRMED
+      description: |
+        Reception-entered booking (RB-01 to RB-11, approved December 2, 2026). RECEPTION only; an
+        ADMIN without RECEPTION gets 403. Service only (RB-03). Runs the public booking and confirm
+        checks in one transaction (RB-05): booking window, verified doctor window (409
+        SLOT_UNAVAILABLE), visit and buffer inside one period (400), capacity (409 PERIOD_FULL) and
+        doctor overlap (409 DOCTOR_UNAVAILABLE). Idempotency-Key as AP-03; no public rate limit
+        (RB-08). History gets one row null → CONFIRMED by STAFF (RB-09). No patient Telegram
+        message (RB-10).
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceptionBookingRequest'
+      responses:
+        '201':
+          description: The confirmed appointment, or this key's first response returned again
+          headers:
+            ETag:
+              description: Strong version tag to send in If-Match.
+              schema:
+                type: string
+                example: '"0"'
+            Location:
+              schema:
+                type: string
+                example: /api/v1/admin/appointments/b2d4…
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AppointmentDetail'
+        '400':
+          $ref: '#/components/responses/AppointmentValidationError'
+        '401':
+          description: Missing or invalid bearer token
+        '403':
+          description: Caller lacks the RECEPTION role (RB-01)
+        '404':
+          description: Unknown or inactive service (SERVICE_NOT_FOUND) or doctor (DOCTOR_NOT_FOUND)
+        '409':
+          description: SLOT_UNAVAILABLE, DOCTOR_UNAVAILABLE, PERIOD_FULL or IDEMPOTENCY_CONFLICT
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '428':
+          description: Idempotency-Key is missing (IDEMPOTENCY_KEY_REQUIRED)
 
   /admin/appointments/{id}:
     parameters:
@@ -4409,6 +4473,53 @@ components:
           minimum: 5
           maximum: 480
           description: Defaults to the duration copied from the service (BK-06).
+
+    ReceptionBookingRequest:
+      type: object
+      required: [serviceId, doctorId, date, startTime, language, patient]
+      description: |
+        RB-04. Service only (RB-03); packageId and preferredDoctorSlug are not accepted. The
+        requested date, start and period are copied from date and startTime (RB-06).
+      properties:
+        serviceId:
+          type: string
+          format: uuid
+        doctorId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+          description: Local clinic date, today to today + 60 days (AP-02).
+        startTime:
+          type: string
+          example: '09:30'
+          description: Local clinic time; not in the past.
+        durationMinutes:
+          type: integer
+          minimum: 5
+          maximum: 480
+          description: Defaults to the service duration (BK-06), as on confirm.
+        language:
+          $ref: '#/components/schemas/LanguageCode'
+        patient:
+          type: object
+          required: [fullName, phone]
+          properties:
+            fullName:
+              type: string
+              maxLength: 120
+              example: Sok Dara
+            phone:
+              type: string
+              description: Any common format; stored as E.164 (AP-04).
+              example: 012 345 678
+            email:
+              type: [string, 'null']
+              maxLength: 254
+        notes:
+          type: [string, 'null']
+          maxLength: 500
 
     RejectRequest:
       type: object

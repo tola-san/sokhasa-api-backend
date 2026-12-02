@@ -20,13 +20,13 @@ Read this file and any applicable directory-specific `AGENTS.md` before editing.
 ## Business rules
 
 - Application roles are Patient / Guest, Receptionist (`RECEPTION`), and Clinic Admin (`ADMIN`). Doctors are schedulable clinic resources. The MVP has no doctor login or dashboard.
-- New booking requests start at `PENDING` and require receptionist approval. The allowed appointment decisions are `PENDING → CONFIRMED` and `PENDING → REJECTED`.
+- New online booking requests start at `PENDING` and require receptionist approval. A booking that reception enters for a phone or walk-in patient (`POST /api/v1/admin/appointments`, `RECEPTION` only) is the approval and starts at `CONFIRMED` ("Reception-entered booking" (RB) revision, approved by the Team Lead on December 2, 2026). The allowed appointment decisions are `PENDING → CONFIRMED` and `PENDING → REJECTED`.
 - Visits advance through `CONFIRMED → ARRIVED → IN_PROGRESS → COMPLETED`.
 - Prevent appointment double booking and schedule conflicts, including concurrent requests. Obtain Team Lead approval before adding roles, transitions, or approval rules.
 - Services: the public list shows no prices. Each service detail page shows its description, preparation instructions, and related doctors.
 - Doctors: public profiles, linked to the services they provide. Patients may name an optional, non-binding preferred doctor linked to the service; the receptionist assigns the doctor on confirm and may choose another ("Preferred doctor" (PD) revision, approved by the Team Lead on November 20, 2026).
 - Packages: show the price, included services, exclusions, and preparation instructions.
-- Booking: one service or one package creates one `PENDING` appointment for receptionist review.
+- Booking: one service or one package creates one `PENDING` appointment for receptionist review. A reception-entered booking is for one service only and starts at `CONFIRMED` (RB).
 - Package visits: one appointment per package, using a duration and buffer that the clinic defines for the package.
 
 Contract pending: these rules are specified in the "Public catalogue" (PC) and "Packages and package booking" (PK) revisions of `docs/api-contract.md`. Both await Team Lead approval through PR review. Do not implement the affected endpoints, entities, or migrations until they are approved.
