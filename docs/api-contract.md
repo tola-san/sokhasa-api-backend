@@ -756,7 +756,7 @@ contract that lets the patient booking form and the reception dashboard use them
 | AP-11 | Period availability before submit (open question 1) | Yes: `GET /public/booking-periods`, so the form can disable full periods instead of failing on submit with `409 PERIOD_FULL`. |
 | AP-12 | Rate limit | 5 booking requests per 10 minutes per client IP; more returns `429 RATE_LIMITED`. |
 | AP-13 | Not-found codes | Specific codes, as elsewhere in this contract: `APPOINTMENT_NOT_FOUND`, `SERVICE_NOT_FOUND`, `DOCTOR_NOT_FOUND`. |
-| AP-14 | Out of scope for the MVP | Patient cancellation (BD-07), no-show, rescheduling, undoing a step, reception-entered bookings and patient notifications. Each needs its own decision; cancellation and no-show would add statuses. *(Patient notifications: approved in the patient Telegram updates revision, PT-01 to PT-12, November 20, 2026.)* |
+| AP-14 | Out of scope for the MVP | Patient cancellation (BD-07), no-show, rescheduling, undoing a step, reception-entered bookings and patient notifications. Each needs its own decision; cancellation and no-show would add statuses. *(Patient notifications: approved in the patient Telegram updates revision, PT-01 to PT-12, November 20, 2026. Reception-entered bookings: approved in the reception-entered booking revision, RB-01 to RB-11, December 2, 2026.)* |
 | AP-15 | Date range on the list | `from` and `to` (inclusive) on `GET /admin/appointments`, so the reception calendar loads a month or week in one request and the list's "Date range" filter works. |
 | AP-16 | Doctors for confirm | `GET /admin/doctors` returns the active doctors (`id`, `fullName`), so reception can pick one in the confirm dialog. Read-only; the doctor editor stays after the MVP. |
 
@@ -2544,3 +2544,93 @@ doctor records and public profiles.
 | Reception tries `PUT /admin/doctors/{id}`, the profile or photo routes, or `GET /admin/doctors/manage` | `403` |
 | Reception reads `GET /admin/services` | `200`; any other service route `403` |
 | Admin edits a window | `200` (WH-02) |
+
+## Reception-entered booking - revision, approved December 2, 2026
+
+> **Status:** Approved by the Team Lead on December 2, 2026, including decisions RB-01 to RB-11.
+> Proposal and background: `docs/proposals/reception-booking.md` in the frontend repository.
+> Removes "reception-entered bookings" from the out-of-scope list (AP-14). Adds one route. No role,
+> appointment status or transition is added; online bookings are unchanged and still start as
+> `PENDING`.
+
+### Why
+
+Phone and walk-in patients are booked at the front desk. Today reception submits the public form
+and then confirms the request, two steps that also count against the public rate limit (AP-12).
+Reception is the approver, so entering the booking is the approval.
+
+### Approved decisions
+
+| ID | Decision | Answer |
+| --- | --- | --- |
+| RB-01 | Who may create | Keycloak `RECEPTION` only. `ADMIN` without `RECEPTION` gets `403`; an admin who covers the desk is given `RECEPTION`, as for the reception portal. |
+| RB-02 | Starting status | Created directly as `CONFIRMED`, with the doctor and time chosen. It replaces `PENDING → CONFIRMED` with one step for reception-entered bookings only. Public bookings still start as `PENDING` (AP-03 to AP-05 unchanged). |
+| RB-03 | Service only | Exactly one `serviceId`. Package bookings are not accepted until the packages revision (PK) is approved; that revision decides whether this route takes `packageId`. |
+| RB-04 | Body | `patient` (`fullName`, `phone` required; `email` optional), optional `notes`, required `language` (AP-05), and the confirm fields `doctorId`, `date`, `startTime`, optional `durationMinutes` (same rules as `…/confirm`). |
+| RB-05 | Rules applied | The same checks as a public booking followed by confirm, in one transaction: booking window (AP-02), active service and doctor, a verified doctor window that fits the visit and buffer (`409 SLOT_UNAVAILABLE`), the whole visit plus buffer inside one period (`400`), period capacity (`409 PERIOD_FULL`) and doctor overlap (`409 DOCTOR_UNAVAILABLE`). It uses the existing exclusion constraint and capacity locks, so public and reception bookings cannot double-book each other. |
+| RB-06 | Requested fields | `preferredDate` = `date`, `preferredStartTime` = `startTime`, `preferredPeriod` = the period that contains `startTime`, so the reference (AP-01), list filters and reports work unchanged. `preferredDoctorSlug` is not used; `preferredDoctorId` stays `null` (reception chooses the doctor). |
+| RB-07 | Duplicate submits | `Idempotency-Key` required, with the AP-03 rules (same key and body → first response; different body → `409 IDEMPOTENCY_CONFLICT`; 24 hours). |
+| RB-08 | Rate limit | Not subject to the public IP limit (AP-12); the route is authenticated. |
+| RB-09 | History | One history row `null → CONFIRMED` with `actorType: STAFF` and the reception user's name (AP-09). Online bookings start with `null → PENDING` by `GUEST`, so the two are told apart without a new column. |
+| RB-10 | Patient contact | Name and phone at the desk; email optional. No Telegram link code is issued, so no patient Telegram message is sent for these bookings (PT unchanged). The staff Telegram summary for new public requests is not sent either: reception entered it. |
+| RB-11 | Patient identity | Matched by phone as AP-04; the appointment keeps the name and phone as entered. |
+
+### Route
+
+| Method | Route | Access |
+| --- | --- | --- |
+| POST | /api/v1/admin/appointments | `RECEPTION`, `Idempotency-Key` required |
+
+```http
+POST /api/v1/admin/appointments
+Idempotency-Key: 0d3b9a52-8f0e-4c4b-9f7a-1e2d3c4b5a69
+```
+
+```json
+{
+  "serviceId": "3f1c…",
+  "doctorId": "9a7e…",
+  "date": "2026-12-02",
+  "startTime": "09:30",
+  "durationMinutes": 45,
+  "language": "km",
+  "patient": { "fullName": "Sok Dara", "phone": "012 345 678", "email": null },
+  "notes": "Walk-in"
+}
+```
+
+HTTP `201 Created` with a strong `ETag`, `Location: /api/v1/admin/appointments/{id}` and the same
+body as `GET /api/v1/admin/appointments/{id}` (`status: CONFIRMED`, doctor, `startAt`, `endAt`).
+`Cache-Control: no-store`.
+
+Checks run in this order: role (`403`), `Idempotency-Key` (`428`), the body (`400`), service and
+doctor (`404`), then the schedule checks (`409`).
+
+### Errors
+
+| Status | Type | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | Missing or invalid field, date outside the booking window, a past start, the visit and buffer not inside one period, `packageId` sent |
+| 403 | `FORBIDDEN` | Caller lacks `RECEPTION` |
+| 404 | `SERVICE_NOT_FOUND` | Unknown or inactive service |
+| 404 | `DOCTOR_NOT_FOUND` | Unknown or inactive doctor |
+| 409 | `SLOT_UNAVAILABLE` | No verified, free window for the doctor, service and time |
+| 409 | `DOCTOR_UNAVAILABLE` | The doctor has an overlapping visit |
+| 409 | `PERIOD_FULL` | The period has no capacity left |
+| 409 | `IDEMPOTENCY_CONFLICT` | Same key, different body |
+| 428 | `IDEMPOTENCY_KEY_REQUIRED` | `Idempotency-Key` is missing |
+
+### Acceptance cases
+
+| Case | Expected |
+| --- | --- |
+| Reception books a free doctor and time | `201`, `CONFIRMED`, a new `reference`; history has one row `null → CONFIRMED` by `STAFF` |
+| Same doctor, overlapping time | `409 DOCTOR_UNAVAILABLE`, nothing saved |
+| Doctor has no window at that time | `409 SLOT_UNAVAILABLE`, nothing saved |
+| A public and a reception booking race for the last free time | Exactly one succeeds |
+| Admin without `RECEPTION` | `403` |
+| Guest | `401` |
+| Same `Idempotency-Key` and body twice | Same `201` body; one appointment |
+| Eleven reception bookings in ten minutes from one desk | All accepted (RB-08) |
+| `packageId` in the body | `400 VALIDATION_ERROR` |
+| The new booking on the list and dashboard | Counted as confirmed for its date; `arrive` works as for any confirmed visit |
