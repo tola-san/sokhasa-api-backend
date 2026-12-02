@@ -4479,7 +4479,8 @@ components:
       required: [serviceId, doctorId, date, startTime, language, patient]
       description: |
         RB-04. Service only (RB-03); packageId and preferredDoctorSlug are not accepted. The
-        requested date, start and period are copied from date and startTime (RB-06).
+        requested date and period are copied from date and startTime; the requested start only
+        when startTime is on the 30-minute grid (RB-06).
       properties:
         serviceId:
           type: string
