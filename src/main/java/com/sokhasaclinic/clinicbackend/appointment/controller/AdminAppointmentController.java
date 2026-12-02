@@ -6,6 +6,8 @@ import com.sokhasaclinic.clinicbackend.appointment.dto.AppointmentDtos.ConfirmRe
 import com.sokhasaclinic.clinicbackend.appointment.dto.AppointmentDtos.DashboardSummary;
 import com.sokhasaclinic.clinicbackend.appointment.dto.AppointmentDtos.DoctorResponse;
 import com.sokhasaclinic.clinicbackend.appointment.dto.AppointmentDtos.PageResponse;
+import com.sokhasaclinic.clinicbackend.appointment.dto.AppointmentDtos.Patient;
+import com.sokhasaclinic.clinicbackend.appointment.dto.AppointmentDtos.ReceptionBookingRequest;
 import com.sokhasaclinic.clinicbackend.appointment.dto.AppointmentDtos.RejectRequest;
 import com.sokhasaclinic.clinicbackend.appointment.dto.AppointmentDtos.StatusChangeResponse;
 import com.sokhasaclinic.clinicbackend.appointment.exception.AppointmentException;
@@ -15,9 +17,12 @@ import com.sokhasaclinic.clinicbackend.appointment.service.AppointmentQueryServi
 import com.sokhasaclinic.clinicbackend.appointment.service.AppointmentQueryService.ListFilter;
 import com.sokhasaclinic.clinicbackend.appointment.service.AppointmentQueryService.VersionedDetail;
 import com.sokhasaclinic.clinicbackend.appointment.service.AppointmentService;
+import com.sokhasaclinic.clinicbackend.appointment.service.AppointmentService.BookingResult;
 import com.sokhasaclinic.clinicbackend.appointment.service.ConfirmCommand;
+import com.sokhasaclinic.clinicbackend.appointment.service.ReceptionBookingCommand;
 import com.sokhasaclinic.clinicbackend.cms.dto.ApiResponse;
 import com.sokhasaclinic.clinicbackend.common.time.ClinicTime;
+import java.net.URI;
 import java.security.Principal;
 import java.time.LocalDate;
 import java.util.List;
@@ -26,12 +31,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -102,6 +109,35 @@ public class AdminAppointmentController {
         return versioned(queries.detail(appointmentId));
     }
 
+    /**
+     * RB-01 to RB-11: reception books a phone or walk-in patient; the appointment starts
+     * {@code CONFIRMED}. RECEPTION only (SecurityConfig). {@code Idempotency-Key} is checked before
+     * the body (428, then 400); a repeat with the same key and body returns the first appointment,
+     * also {@code 201}. Not rate limited (RB-08).
+     */
+    @PostMapping(path = BASE, consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ApiResponse<AppointmentDetail>> create(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) ReceptionBookingRequest body,
+            Principal principal) {
+        UUID key = idempotencyKey(idempotencyKey);
+        Actor actor = actor(principal);
+        ReceptionBookingRequest request = body == null
+                ? new ReceptionBookingRequest(null, null, null, null, null, null, null, null, null)
+                : body;
+        Patient patient = request.patient() == null ? new Patient(null, null, null) : request.patient();
+        BookingResult result = appointments.createByReception(new ReceptionBookingCommand(
+                request.serviceId(), request.doctorId(), request.date(), request.startTime(),
+                request.durationMinutes(), request.language(), patient.fullName(), patient.phone(),
+                patient.email(), request.notes(), request.packageId() != null), key, actor);
+        UUID id = result.appointment().id();
+        VersionedDetail detail = queries.detail(id);
+        return ResponseEntity.created(URI.create(BASE + "/" + id))
+                .eTag("\"" + detail.version() + "\"")
+                .cacheControl(CacheControl.noStore())
+                .body(new ApiResponse<>(detail.data()));
+    }
+
     @PatchMapping(BASE + "/{id}/reject")
     public ResponseEntity<ApiResponse<AppointmentDetail>> reject(
             @PathVariable String id,
@@ -166,6 +202,17 @@ public class AdminAppointmentController {
             return UUID.fromString(id);
         } catch (IllegalArgumentException e) {
             throw AppointmentException.appointmentNotFound();
+        }
+    }
+
+    private static UUID idempotencyKey(String header) {
+        if (header == null || header.isBlank()) {
+            throw AppointmentException.idempotencyKeyRequired();
+        }
+        try {
+            return UUID.fromString(header.strip());
+        } catch (IllegalArgumentException e) {
+            throw AppointmentException.invalidField("Idempotency-Key", "Send a UUID.");
         }
     }
 

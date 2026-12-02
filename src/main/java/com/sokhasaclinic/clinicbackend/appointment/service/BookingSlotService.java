@@ -100,10 +100,17 @@ public class BookingSlotService {
 
     /** Exact-time confirmations require a verified window, even when reception changes the time. */
     public void validateConfirmation(UUID serviceId, UUID doctorId, LocalDate date, LocalTime time, int total) {
-        if (slots.windows(serviceId, date, true).stream()
-                .noneMatch(w -> w.doctorId().equals(doctorId) && fits(w, time, total))) {
-            throw AppointmentException.slotUnavailable();
-        }
+        verifiedWindow(serviceId, doctorId, date, time, total);
+    }
+
+    /**
+     * The doctor's verified window for the service that holds the visit and buffer, locked like
+     * {@link #validateConfirmation}; {@code 409 SLOT_UNAVAILABLE} when there is none (RB-05).
+     */
+    public Window verifiedWindow(UUID serviceId, UUID doctorId, LocalDate date, LocalTime time, int total) {
+        return slots.windows(serviceId, date, true).stream()
+                .filter(w -> w.doctorId().equals(doctorId) && fits(w, time, total))
+                .findFirst().orElseThrow(AppointmentException::slotUnavailable);
     }
 
     private static boolean fits(Window window, LocalTime time, int total) {

@@ -101,6 +101,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/telegram/webhook").permitAll()
                         // The existing active-doctor GET is shared; creating resources is admin only.
                         .requestMatchers(HttpMethod.POST, "/api/v1/admin/doctors").hasRole("ADMIN")
+                        // Reception-entered bookings are RECEPTION only (RB-01, December 2, 2026).
+                        .requestMatchers(HttpMethod.POST, "/api/v1/admin/appointments").hasRole("RECEPTION")
                         // Reception works appointments as well as admins (AP-07).
                         .requestMatchers(RECEPTION_ROUTES).hasAnyRole("ADMIN", "RECEPTION")
                         // Reception manages working hours (WH-01 to WH-05); doctor edits stay ADMIN.

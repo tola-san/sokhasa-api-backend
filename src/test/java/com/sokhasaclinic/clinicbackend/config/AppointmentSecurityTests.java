@@ -89,6 +89,16 @@ class AppointmentSecurityTests {
                 .andExpect(status().isForbidden());
     }
 
+    /** RB-01: reception-entered bookings are RECEPTION only; admin keeps the other appointment routes. */
+    @Test
+    void onlyReceptionCanEnterABooking() throws Exception {
+        String route = "/api/v1/admin/appointments";
+        mvc.perform(post(route).header("Authorization", "Bearer receptionist")).andExpect(status().isNotFound());
+        mvc.perform(post(route).header("Authorization", "Bearer administrator")).andExpect(status().isForbidden());
+        mvc.perform(post(route)).andExpect(status().isUnauthorized());
+        mvc.perform(get(route).header("Authorization", "Bearer administrator")).andExpect(status().isNotFound());
+    }
+
     @Test
     void onlyBookingIsOpenForPostOnPublicRoutes() throws Exception {
         mvc.perform(post("/api/v1/public/booking-periods")).andExpect(status().isUnauthorized());

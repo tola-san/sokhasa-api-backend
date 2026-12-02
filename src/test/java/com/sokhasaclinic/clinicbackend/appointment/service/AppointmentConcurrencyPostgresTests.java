@@ -158,6 +158,27 @@ class AppointmentConcurrencyPostgresTests {
         assertEquals(1, jdbc.queryForObject("select count(*) from clinic.appointment where service_id = ?", Integer.class, service));
     }
 
+    /** RB acceptance: a public and a reception booking race for one doctor interval; exactly one wins. */
+    @Test
+    void publicAndReceptionBookingsForOneDoctorIntervalCannotBothSucceed() throws Exception {
+        for (int round = 0; round < ROUNDS; round++) {
+            LocalDate date = LocalDate.now(ClinicTime.ZONE).plusDays(20 + round);
+            jdbc.update("""
+                    insert into clinic.doctor_booking_window(id, doctor_id, service_id, day, start_time, end_time)
+                    values (?, ?, ?, ?, '14:00', '17:00')
+                    """, UUID.randomUUID(), doctor, service, date);
+            BookingCommand online = new BookingCommand(service, date, null, "en", "Patient Online",
+                    phonePrefix + "811", null, null, LocalTime.of(14, 0));
+            ReceptionBookingCommand desk = new ReceptionBookingCommand(service, doctor, date, LocalTime.of(14, 20),
+                    null, "km", "Patient Desk", phonePrefix + "812", null, null, false);
+            List<Outcome> outcomes = race(() -> appointments.request(online),
+                    () -> appointments.createByReception(desk, UUID.randomUUID(), Actor.staff("reception-1")));
+            assertEquals(1, count(outcomes, null), "round " + round + ": " + outcomes);
+            assertEquals(1, outcomes.stream().filter(o -> "SLOT_UNAVAILABLE".equals(o.error())
+                    || "DOCTOR_UNAVAILABLE".equals(o.error())).count(), "round " + round + ": " + outcomes);
+        }
+    }
+
     private AppointmentSnapshot book(LocalDate date) {
         phoneCounter++;
         return appointments.request(new BookingCommand(service, date, "MORNING", "Patient " + phoneCounter,
