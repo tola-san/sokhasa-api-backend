@@ -146,6 +146,23 @@ public final class AppointmentDtos {
             @Min(5) @Max(480) Integer durationMinutes) {
     }
 
+    /**
+     * Body of {@code POST /admin/appointments} (RB-04). Checked by the service after the
+     * Idempotency-Key, in contract order, so it carries no constraints. {@code packageId} is read
+     * only to reject it (RB-03).
+     */
+    public record ReceptionBookingRequest(
+            UUID serviceId,
+            UUID packageId,
+            UUID doctorId,
+            LocalDate date,
+            LocalTime startTime,
+            Integer durationMinutes,
+            String language,
+            Patient patient,
+            String notes) {
+    }
+
     /** Body of {@code PATCH .../reject}. The reason is required, 1ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“500 characters after trimming. */
     public record RejectRequest(@NotBlank @Size(max = 500) String reason) {
     }

@@ -27,6 +27,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -315,6 +316,104 @@ public class AppointmentService {
         record(appointment, AppointmentStatus.PENDING, actor, null, now);
         notifications.appointmentConfirmed(appointment.getId());
         return AppointmentSnapshot.of(appointment);
+    }
+
+    /**
+     * RB-01 to RB-11 (approved December 2, 2026): reception enters a booking for a phone or walk-in
+     * patient, and entering it is the approval, so it is created {@code CONFIRMED} with the doctor
+     * and time. It runs the guest booking and confirm checks in one transaction, taking locks in the
+     * same order as they do (idempotency key, period, doctor, schedule), so a public booking and a
+     * reception booking cannot both take the same doctor time or the last minutes of a period.
+     * Once per Idempotency-Key (RB-07, as AP-03). No patient or staff Telegram message (RB-10).
+     */
+    @Transactional
+    public BookingResult createByReception(ReceptionBookingCommand command, UUID idempotencyKey, Actor actor) {
+        if (command.packageSent()) {
+            throw AppointmentException.invalidField("packageId",
+                    "Reception books one service; package bookings are not available yet.");
+        }
+        PatientDetails details = validateDetails(command.patientPart());
+        if (command.serviceId() == null) {
+            throw AppointmentException.invalidField("serviceId", "Choose a service.");
+        }
+        if (command.doctorId() == null) {
+            throw AppointmentException.invalidField("doctorId", "Choose a doctor.");
+        }
+        LocalDate date = command.date();
+        if (date == null) {
+            throw AppointmentException.invalidField("date", "Choose the appointment date.");
+        }
+        LocalTime startTime = command.startTime();
+        if (startTime == null || startTime.getSecond() != 0 || startTime.getNano() != 0) {
+            throw AppointmentException.invalidField("startTime", "Choose the start time.");
+        }
+        Integer requestedDuration = command.durationMinutes();
+        if (requestedDuration != null && (requestedDuration < MIN_DURATION || requestedDuration > MAX_DURATION)) {
+            throw AppointmentException.invalidField("durationMinutes",
+                    "Duration must be between " + MIN_DURATION + " and " + MAX_DURATION + " minutes.");
+        }
+
+        // Replay before the date, schedule and capacity checks, as for guest bookings.
+        String selector = "RECEPTION:" + command.doctorId() + ":" + startTime
+                + ":" + (requestedDuration == null ? "" : requestedDuration);
+        String requestHash = RequestHash.of(command.serviceId(), date, selector, details);
+        idempotencyKeys.lock(idempotencyKey);
+        Optional<IdempotencyKeys.StoredKey> stored = idempotencyKeys.find(idempotencyKey);
+        if (stored.isPresent()) {
+            if (!stored.get().requestHash().equals(requestHash)) {
+                throw AppointmentException.idempotencyConflict();
+            }
+            Appointment first = appointments.findById(stored.get().appointmentId())
+                    .orElseThrow(AppointmentException::appointmentNotFound);
+            return new BookingResult(AppointmentSnapshot.of(first), true);
+        }
+
+        Instant now = clock.instant();
+        LocalDate today = LocalDate.now(clock.withZone(ClinicTime.ZONE));
+        int windowDays = settings.windowDays();
+        if (date.isBefore(today) || date.isAfter(today.plusDays(windowDays))) {
+            throw AppointmentException.invalidField("date",
+                    "Choose today or a date within the next " + windowDays + " days.");
+        }
+        Instant start = LocalDateTime.of(date, startTime).atZone(ClinicTime.ZONE).toInstant();
+        if (!start.isAfter(now)) {
+            throw AppointmentException.invalidField("startTime", "Choose a time that has not passed.");
+        }
+
+        ClinicService service = findBookableService(command.serviceId());
+        int duration = requestedDuration == null ? service.getDurationMinutes() : requestedDuration;
+        int total = duration + service.getBufferMinutes();
+        BookingPeriod period = periods.findAllByOrderBySortOrderAscStartTimeAsc().stream()
+                .filter(p -> p.contains(startTime, total))
+                .findFirst()
+                .orElseThrow(() -> AppointmentException.invalidField("startTime",
+                        "The appointment, including turnover time, must fit inside one booking period."));
+
+        periodLock.lock(date, period.getCode());
+        Doctor doctor = doctors.findActiveForShare(command.doctorId())
+                .orElseThrow(AppointmentException::doctorNotFound);
+        if (appointments.minutesUsed(date, period.getCode()) + total > period.getCapacityMinutes()) {
+            throw AppointmentException.periodFull();
+        }
+        var window = slots.verifiedWindow(service.getId(), doctor.getId(), date, startTime, total);
+
+        Patient patient = findOrCreatePatient(details.fullName(), details.phone(), now);
+        Appointment appointment = Appointment.request(patient, service, references.next(date), details, date, period, now);
+        // RB-06: the requested start is recorded when the schema allows one (the 30-minute grid,
+        // linked to the verified window); confirm then clears the reservation fields.
+        if (startTime.getMinute() % 30 == 0) {
+            appointment.reserve(window.id(), doctor.getId(), startTime, start);
+        }
+        appointment.confirm(doctor, start, duration, date, period, now);
+        try {
+            appointments.saveAndFlush(appointment);
+        } catch (DataIntegrityViolationException e) {
+            if (isDoctorOverlap(e)) throw AppointmentException.doctorUnavailable();
+            throw e;
+        }
+        record(appointment, null, actor, null, now);
+        idempotencyKeys.save(idempotencyKey, requestHash, appointment.getId(), now);
+        return new BookingResult(AppointmentSnapshot.of(appointment), false);
     }
 
     /** {@code PENDING ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ REJECTED}. The reason is required; the request's minutes become free again. */

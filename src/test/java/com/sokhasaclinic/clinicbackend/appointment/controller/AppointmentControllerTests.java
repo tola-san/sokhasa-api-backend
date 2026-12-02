@@ -1,5 +1,7 @@
 package com.sokhasaclinic.clinicbackend.appointment.controller;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -33,8 +35,10 @@ import com.sokhasaclinic.clinicbackend.appointment.service.AppointmentSnapshot;
 import com.sokhasaclinic.clinicbackend.appointment.service.BookingCommand;
 import com.sokhasaclinic.clinicbackend.appointment.service.BookingRateLimiter;
 import com.sokhasaclinic.clinicbackend.appointment.service.BookingSlotService;
+import com.sokhasaclinic.clinicbackend.appointment.service.ReceptionBookingCommand;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -281,6 +285,74 @@ class AppointmentControllerTests {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Full\"}"))
                 .andExpect(status().is(428))
                 .andExpect(jsonPath("$.type").value("VERSION_REQUIRED"));
+    }
+
+    private static final String RECEPTION_BOOKING = """
+            {"serviceId":"3f1c2a7e-0b5d-4b8e-9a51-3c0d2e7f9a10","doctorId":"9a7e2a7e-0b5d-4b8e-9a51-3c0d2e7f9a10",
+             "date":"2026-12-02","startTime":"09:30","durationMinutes":45,"language":"km",
+             "patient":{"fullName":"Sok Dara","phone":"012 345 678","email":null},"notes":"Walk-in"}
+            """;
+
+    /** RB-01 to RB-11: 201 with the detail, its ETag and Location; the body and staff member pass on. */
+    @Test
+    void receptionBookingReturns201WithDetailAndETag() throws Exception {
+        when(appointments.createByReception(any(), eq(UUID.fromString(KEY)), any()))
+                .thenReturn(new BookingResult(snapshot(), false));
+        when(queries.detail(ID)).thenReturn(new VersionedDetail(detail(), 1));
+        Jwt jwt = Jwt.withTokenValue("token").header("alg", "RS256").subject("kc-subject-1")
+                .claim("name", "Reception One").build();
+
+        mvc.perform(post("/api/v1/admin/appointments").header("Idempotency-Key", KEY)
+                        .principal(new JwtAuthenticationToken(jwt))
+                        .contentType(MediaType.APPLICATION_JSON).content(RECEPTION_BOOKING))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("ETag", "\"1\""))
+                .andExpect(header().string("Location", "/api/v1/admin/appointments/" + ID))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.reference").value("SK-20261120-0007"));
+
+        ArgumentCaptor<ReceptionBookingCommand> command = ArgumentCaptor.forClass(ReceptionBookingCommand.class);
+        verify(appointments).createByReception(command.capture(), eq(UUID.fromString(KEY)),
+                eq(Actor.staff("kc-subject-1", "Reception One")));
+        assertEquals(new ReceptionBookingCommand(SERVICE, UUID.fromString("9a7e2a7e-0b5d-4b8e-9a51-3c0d2e7f9a10"),
+                LocalDate.parse("2026-12-02"), LocalTime.of(9, 30), 45, "km", "Sok Dara", "012 345 678", null,
+                "Walk-in", false), command.getValue());
+        verifyNoInteractions(rateLimiter);
+    }
+
+    /** The key is checked before the body (428, then 400), as for guest bookings. */
+    @Test
+    void receptionBookingNeedsAnIdempotencyKeyBeforeTheBody() throws Exception {
+        Jwt jwt = Jwt.withTokenValue("token").header("alg", "RS256").subject("kc-subject-1").build();
+        mvc.perform(post("/api/v1/admin/appointments").principal(new JwtAuthenticationToken(jwt))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().is(428))
+                .andExpect(jsonPath("$.type").value("IDEMPOTENCY_KEY_REQUIRED"));
+        mvc.perform(post("/api/v1/admin/appointments").header("Idempotency-Key", "not-a-uuid")
+                        .principal(new JwtAuthenticationToken(jwt))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("Idempotency-Key"));
+        verifyNoInteractions(appointments);
+    }
+
+    /** RB-03: a package in the body is passed on so the service can refuse it. */
+    @Test
+    void receptionBookingFlagsAPackage() throws Exception {
+        when(appointments.createByReception(any(), any(), any()))
+                .thenThrow(AppointmentException.invalidField("packageId", "Not yet."));
+        Jwt jwt = Jwt.withTokenValue("token").header("alg", "RS256").subject("kc-subject-1").build();
+
+        mvc.perform(post("/api/v1/admin/appointments").header("Idempotency-Key", KEY)
+                        .principal(new JwtAuthenticationToken(jwt))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"packageId\":\"3f1c2a7e-0b5d-4b8e-9a51-3c0d2e7f9a11\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("packageId"));
+
+        ArgumentCaptor<ReceptionBookingCommand> command = ArgumentCaptor.forClass(ReceptionBookingCommand.class);
+        verify(appointments).createByReception(command.capture(), any(), any());
+        assertTrue(command.getValue().packageSent());
     }
 
     private static AppointmentSnapshot snapshot() {
