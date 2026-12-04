@@ -1009,13 +1009,13 @@ paths:
           description: If-Match header is missing (VERSION_REQUIRED)
 
   /public/packages:
-    x-contract-status: proposed
+    x-contract-status: approved
     get:
       tags: [Public Packages]
       operationId: listPublicPackages
       summary: List active packages with prices in one language
       description: |
-        PROPOSED; awaits Team Lead approval in both repositories. PK-02, PK-06, PK-12.
+        Approved December 2, 2026. PK-02, PK-06, PK-12.
         Complete list ordered by sortOrder then slug; no pagination or category filter.
         No fallback language. Cache-Control no-store. Images remain null in phase 1.
         Carousel motion is frontend presentation and requires no extra requests.
@@ -1067,13 +1067,13 @@ paths:
                 $ref: '#/components/schemas/ProblemDetails'
 
   /public/packages/{slug}:
-    x-contract-status: proposed
+    x-contract-status: approved
     get:
       tags: [Public Packages]
       operationId: getPublicPackage
       summary: Package detail with price, included services, exclusions and preparation
       description: |
-        PROPOSED; awaits Team Lead approval in both repositories. PK-04 to PK-06.
+        Approved December 2, 2026. PK-04 to PK-06.
         Contains every list field plus localized detail text. includedServiceSlugs and
         includedServices describe the same active services in the same order.
         Cache-Control no-store. No preferred-doctor selection for packages (PD-02).
