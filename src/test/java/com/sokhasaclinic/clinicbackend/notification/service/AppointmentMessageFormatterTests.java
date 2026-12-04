@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sokhasaclinic.clinicbackend.appointment.model.AppointmentStatus;
 import com.sokhasaclinic.clinicbackend.appointment.service.AppointmentSnapshot;
+import com.sokhasaclinic.clinicbackend.notification.repository.NotificationJobRepository.PackageSummary;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -48,7 +50,38 @@ class AppointmentMessageFormatterTests {
     @Test
     void periodRequestsAndPreferredDoctorAreShown() {
         String message = formatter.created(booking("Tola San", null), "Colonoscopy", "Dr. Sok & Co");
-        assertTrue(message.contains("<b>Requested time:</b>  AFTERNOON\n<b>Preferred doctor:</b>  Dr. Sok &amp; Co\n\n"));
+        assertTrue(message.contains("<b>Requested time:</b>  Afternoon\n<b>Preferred doctor:</b>  Dr. Sok &amp; Co\n\n"));
+    }
+
+    @Test
+    void packageRequestsAreNamedAsPackagesWithPriceAndLength() {
+        String message = formatter.createdPackage(booking("Tola San", null),
+                new PackageSummary("Executive Check-up & Labs", new BigDecimal("120.00"), 90));
+        assertEquals("""
+                <blockquote><b>New package request</b>
+
+                <b>Reference:</b>  <code>SK-20261120-0008</code>
+
+                <b>Patient:</b>  Tola San
+                <b>Phone:</b>  <code>+85501234456</code>
+
+                <b>Package:</b>  Executive Check-up &amp; Labs ($120 · 1 h 30 min)
+                <b>Requested date:</b>  20 Nov 2026
+                <b>Requested time:</b>  Afternoon
+                <b>Doctor:</b>  Assign when confirming
+
+                <b>Status:</b>  Pending review
+                <b>Submitted:</b>  20 Nov 2026, 12:29 (Asia/Phnom_Penh)</blockquote>""", message);
+        assertFalse(message.contains("<b>Service:</b>"));
+    }
+
+    @Test
+    void pricesAndLengthsReadNaturally() {
+        assertEquals("$120", AppointmentMessageFormatter.price(new BigDecimal("120.00")));
+        assertEquals("$99.50", AppointmentMessageFormatter.price(new BigDecimal("99.5")));
+        assertEquals("45 min", AppointmentMessageFormatter.duration(45));
+        assertEquals("1 h", AppointmentMessageFormatter.duration(60));
+        assertEquals("EVENING", AppointmentMessageFormatter.period("EVENING"));
     }
 
     @Test

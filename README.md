@@ -74,7 +74,10 @@ Optional backend-only integration. Each new
 booking queues one `APPOINTMENT_CREATED` summary for the configured private reception
 group. It includes the reference, patient name and phone, English service name
 (slug fallback), requested date/time or period, the preferred doctor when the patient
-chose one, `Pending review`, and submission time in `Asia/Phnom_Penh`. The whole summary
+chose one, `Pending review`, and submission time in `Asia/Phnom_Penh`. A requested
+period reads `Morning` or `Afternoon`. A package request is titled `New package request` and
+shows `Package` (English name, price and visit length) and `Doctor: Assign when confirming`
+in place of the service and preferred doctor. The whole summary
 is one Telegram block quote (HTML parse mode) with bold labels, blank lines between
 groups, and the reference and phone in monospace for tap-to-copy. Every value is
 HTML-escaped. Messages contain no buttons, links, patient email or medical notes. Receptionists review bookings separately in the authenticated dashboard.
