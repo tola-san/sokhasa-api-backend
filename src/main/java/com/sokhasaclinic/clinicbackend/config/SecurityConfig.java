@@ -55,6 +55,9 @@ public class SecurityConfig {
             "/api/v1/admin/dashboard/stats",
             "/api/v1/admin/dashboard/doctors-today",
             "/api/v1/admin/doctors",
+            // The product stock switch (PR-21); every other product route stays ADMIN only.
+            "/api/v1/admin/product-stock",
+            "/api/v1/admin/product-stock/**",
     };
 
     /**
