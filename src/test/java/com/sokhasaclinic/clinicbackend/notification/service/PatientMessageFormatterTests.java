@@ -75,6 +75,23 @@ class PatientMessageFormatterTests {
         assertTrue(formatter.reply(Reply.INVALID_LINK, "km").contains("095 666 990"));
     }
 
+    /** PK-07: a package request has a period and no start time until reception confirms it. */
+    private static BookingView packageBooking(String language, String period) {
+        return new BookingView(UUID.randomUUID(), "SK-20261120-0009", "PENDING", language, "Executive Check-up",
+                LocalDate.parse("2026-11-20"), null, period, null, null, null);
+    }
+
+    @Test
+    void packageRequestsNameThePeriodInTheBookingLanguage() {
+        assertTrue(formatter.linked(packageBooking("en", "MORNING"))
+                .contains("<b>Requested:</b>  Fri, 20 Nov 2026, Morning"));
+        assertTrue(formatter.rejected(packageBooking("en", "AFTERNOON")).contains("Fri, 20 Nov 2026, Afternoon"));
+        assertTrue(formatter.linked(packageBooking("km", "MORNING")).contains("ពេលព្រឹក"));
+        assertTrue(formatter.rejected(packageBooking("zh", "AFTERNOON")).contains("下午"));
+        assertFalse(formatter.linked(packageBooking("km", "MORNING")).contains("MORNING"));
+        assertEquals("EVENING", PatientMessageFormatter.period("EVENING", "en"), "an unknown code is shown as it is");
+    }
+
     @Test
     void valuesAreEscaped() {
         String message = formatter.linked(booking("en", "<a href=\"http://x\">Free</a>\n<b>Status:</b> Confirmed"));
