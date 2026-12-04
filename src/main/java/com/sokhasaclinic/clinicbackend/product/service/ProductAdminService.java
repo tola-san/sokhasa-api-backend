@@ -98,7 +98,7 @@ public class ProductAdminService {
         Map<UUID, CmsMedia> images = images(all);
         return all.stream()
                 .sorted(order(byProduct))
-                .map(p -> toResponse(p, byProduct.getOrDefault(p.getId(), Map.of()), images.get(p.getImageMediaId())))
+                .map(p -> toResponse(p, byProduct.getOrDefault(p.getId(), Map.of()), imageOf(images, p)))
                 .toList();
     }
 
@@ -526,5 +526,13 @@ public class ProductAdminService {
                 p.getCountryCode(), p.getCertification(), p.isPrescriptionRequired(), p.getAvailability().name(),
                 p.getPriceUsd(), p.getSortOrder(), image == null ? null : mediaStorage.signedUrl(image.getObjectKey()),
                 p.getVersion(), p.getUpdatedAt(), missingFields, List.copyOf(missingLanguages), translations);
+    }
+
+    /**
+     * The product's image, or null. A product without a photo has a null id, and the empty
+     * {@code Map.of()} returned when no product has one rejects a null key.
+     */
+    private static CmsMedia imageOf(Map<UUID, CmsMedia> images, Product product) {
+        return product.getImageMediaId() == null ? null : images.get(product.getImageMediaId());
     }
 }
