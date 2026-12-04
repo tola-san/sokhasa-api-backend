@@ -29,6 +29,7 @@ import software.amazon.awssdk.core.exception.SdkException;
         "com.sokhasaclinic.clinicbackend.cms.controller",
         "com.sokhasaclinic.clinicbackend.clinicservice.controller",
         "com.sokhasaclinic.clinicbackend.clinicpackage.controller",
+        "com.sokhasaclinic.clinicbackend.product.controller",
         "com.sokhasaclinic.clinicbackend.doctor.profile"
 })
 public class CmsExceptionHandler {
