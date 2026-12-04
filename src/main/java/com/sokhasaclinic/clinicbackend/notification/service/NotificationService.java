@@ -32,13 +32,12 @@ public class NotificationService {
     public void appointmentCreated(AppointmentSnapshot appointment) {
         patients.bookingCreated(appointment.id(), appointment.createdAt());
         if (!properties.isEnabled()) return;
-        // PK-10: a package booking names the package instead of a service.
-        String name = appointment.serviceId() != null
-                ? jobs.serviceName(appointment.serviceId())
-                : jobs.packageName(appointment.packageId());
-        String preferredDoctor = jobs.doctorName(appointment.preferredDoctorId());
-        jobs.enqueue(appointment.id(), properties.getChatId(), formatter.created(appointment, name, preferredDoctor),
-                appointment.createdAt());
+        // PK-10: a package request gets its own summary, so reception does not take it for a service.
+        String message = appointment.serviceId() != null
+                ? formatter.created(appointment, jobs.serviceName(appointment.serviceId()),
+                        jobs.doctorName(appointment.preferredDoctorId()))
+                : formatter.createdPackage(appointment, jobs.packageSummary(appointment.packageId()));
+        jobs.enqueue(appointment.id(), properties.getChatId(), message, appointment.createdAt());
     }
 
     /** PT-05: tells a linked patient that reception confirmed the request. */
