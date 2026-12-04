@@ -2705,3 +2705,607 @@ doctor (`404`), then the schedule checks (`409`).
 | Eleven reception bookings in ten minutes from one desk | All accepted (RB-08) |
 | `packageId` in the body | `400 VALIDATION_ERROR` |
 | The new booking on the list and dashboard | Counted as confirmed for its date; `arrive` works as for any confirmed visit |
+
+## Product catalogue, feedback and pickup orders - revision, December 4, 2026
+
+> **Status:** Draft for Team Lead review. **Not approved; do not implement** any route, table or
+> screen below until the Team Lead approves it through PR review. Covers the
+> `Product` and `ProductCategory` entities in [DATABASE-DESIGN.md](DATABASE-DESIGN.md#proposed-entities)
+> and replaces "Backend routes and payloads for the catalog are pending approval" in
+> [API-DOCUMENTATION.md](API-DOCUMENTATION.md#53-product-catalog-links). Decisions are grouped as
+> PR (products and categories), PF (product feedback) and PO (pickup orders, checkout and
+> notifications). Appointment and visit lifecycles, receptionist approval of bookings, and the
+> three roles are unchanged. **PO adds a new order lifecycle**, which needs Team Lead approval
+> under the business rules in `AGENTS.md`. No patient account, online payment, delivery or public
+> rating is introduced.
+
+### Why
+
+The public `/products` page shows a medicine catalogue from bundled frontend data
+(`productsData.ts`), so the clinic cannot add, correct or hide a product without a code change.
+That data also carries invented ratings and review counts. Patients have no way to ask the clinic
+to set a product aside, or to tell the clinic about a product, other than calling.
+
+This revision moves the catalogue to the API, adds a private feedback form, and adds a simple
+order for pickup: the patient checks out a small cart, reception gets a Telegram alert, prepares
+the order and the patient pays at the clinic.
+
+### Patient flow
+
+1. **Browse.** `/products` lists categories and active products in the patient's language. The
+   detail modal shows the full product text.
+2. **Feedback (optional).** **Send feedback** in the detail modal opens a short form: a message,
+   and an optional name and phone. The clinic reads it in the dashboard. Nothing is published.
+3. **Cart.** **Add to order** puts the product in a cart kept in the browser. Out-of-stock
+   products cannot be added.
+4. **Checkout.** The checkout page shows the items, quantities and total, says "Pay when you
+   collect at the clinic", and asks for a name and phone. **Place order** sends it.
+5. **Confirmation.** The page shows the order reference and, when patient updates are enabled,
+   **Get updates on Telegram** (as PT).
+6. **Reception.** Reception gets a Telegram alert, prepares the items and marks the order
+   **Ready**. A linked patient gets "Your order is ready for pickup".
+7. **Pickup.** The patient pays at the front desk and reception marks the order **Picked up**.
+
+### Decisions: products and categories (PR)
+
+| ID | Decision | Rule |
+| --- | --- | --- |
+| PR-01 | Scope | The admin creates, edits, activates and archives products and manages product categories. Products are never deleted, because orders reference them; they are archived. |
+| PR-02 | Access | Product and product-category routes: `ADMIN` only (as SC-02). `RECEPTION` gets `403`, except on the stock switch (PR-21). |
+| PR-03 | Status | `DRAFT`, `ACTIVE` or `ARCHIVED`. `POST /admin/products` creates a `DRAFT`. Only `ACTIVE` products are public or orderable. `activate` moves `DRAFT` or `ARCHIVED` to `ACTIVE`; `archive` moves `DRAFT` or `ACTIVE` to `ARCHIVED`. |
+| PR-04 | Slug | Required on create, same pattern and length as SC-04, unique among products, never changed. A taken slug returns `409 PRODUCT_SLUG_TAKEN`. |
+| PR-05 | Required to be active | **One value:** `slug`, `categoryId`, `commercialName`, `activeIngredients`, `prescriptionRequired`, `availability`, `priceUsd` and an image. **Each of `km`, `en`, `zh`:** `name`, `summary`, `description`, `dosageForm`, `warnings` and `imageAltText`. A `DRAFT` saves with any of them missing. |
+| PR-06 | Incomplete products | `activate`, or a save or image removal that would leave an `ACTIVE` product without a PR-05 field, returns `409 PRODUCT_INCOMPLETE` with one `errors` entry per missing field (and `languageCode` for translated ones). The admin body always carries `missingFields` and `missingLanguages` so the editor can show a checklist. |
+| PR-07 | Optional fields | `tagline`, `uses`, `howToUse`, `packaging`, `badge` (per language) and `manufacturer`, `manufacturerCity`, `countryCode`, `certification`, `sortOrder`. The website hides a section whose field is empty. |
+| PR-08 | Price | `priceUsd` is required to activate, in US dollars, 0.01–100000.00 with at most two decimals. **Proposed: shown publicly**, because checkout must show a total. This is a deliberate exception to PC-01, which removed public prices for services only. *If the Team Lead keeps products price-free in public, the public bodies omit `priceUsd`, checkout shows "Price confirmed at pickup" and `expectedTotalUsd` (PO-05) is not sent.* |
+| PR-09 | Prescription medicines | `prescriptionRequired: true` is shown as "Prescription required". **Proposed:** such products can be ordered; the order, the staff alert and the READY message say "Bring your prescription", and reception checks it at pickup and may cancel the order. *(Open question 2.)* |
+| PR-10 | Availability | `IN_STOCK` or `OUT_OF_STOCK`, a switch the admin or reception sets (PR-21). No stock counts. `OUT_OF_STOCK` products stay listed and visible but cannot be ordered. |
+| PR-11 | Images | One image per product, alt text per language, with the service image rules SI-02, SI-03 and SI-05, through `PUT` and `DELETE /admin/products/{id}/image`. Unlike SI-04, an image can be set on a `DRAFT` without its texts. Removing the image of an `ACTIVE` product returns `409 PRODUCT_INCOMPLETE`. |
+| PR-12 | Field limits | See [product field limits](#product-field-limits). Plain text; blank lines separate paragraphs. |
+| PR-13 | Country | `countryCode` is an ISO 3166-1 alpha-2 code in upper case, such as `KH` or `FR`. The website draws the flag and country name; flags are not stored as emoji. |
+| PR-14 | Categories | As SC-07 to SC-09 and SC-12: a category has a `slug` (set on create, never changed), `sortOrder` (0–9999) and a `name` in all three languages; it carries a `version` and an `ETag`; it can be deleted only when no product, in any status, belongs to it (`409 PRODUCT_CATEGORY_NOT_EMPTY`). |
+| PR-15 | Category visibility | A category is public when at least one `ACTIVE` product belongs to it (as SC-10). |
+| PR-16 | Public lists | No paging and no server-side search: the public list returns every `ACTIVE` product as a card, and the website filters by category, searches and sorts in the browser (the current `q`, `category` and `sort` URL state). To revisit above 300 active products. |
+| PR-17 | Order | Categories: `sortOrder`, then `name` in the requested language, then `id`. Products: `sortOrder` (missing last), then `name` in the requested language, then `id`. |
+| PR-18 | Languages | Public routes take a required `lang` (`km`, `en`, `zh`) and return one language with `Content-Language`, with no fallback (I18N rules of the multilingual banner). Admin routes take and return a `translations` array ordered `km`, `en`, `zh`. |
+| PR-19 | Versions | Each product carries a `version` and a strong `ETag`. `PUT`, status changes and image routes require `If-Match` (`428 VERSION_REQUIRED`, `412 VERSION_MISMATCH`). |
+| PR-20 | No ratings | No rating, review count or public review. The bundled `rating` and `reviewsCount` are removed from the website. |
+| PR-21 | Stock switch | Reception sees the counter first, so `ADMIN` and `RECEPTION` can both set `availability` of an `ACTIVE` product through `/admin/product-stock`. It changes nothing else, needs no `If-Match` (setting the value it already has changes nothing), and records who changed it and when. It raises the product's `version`, so an admin editor open on an older `ETag` gets `412` on its next save and reloads. |
+
+### Product field limits
+
+| Field | Level | Rule |
+| --- | --- | --- |
+| `commercialName` | Product | 1–120. Brand name as printed on the box, for example `Kinal® 500 mg`; not translated |
+| `activeIngredients` | Product | 1–300, for example `Paracetamol 500 mg + Caffeine 50 mg` |
+| `manufacturer` | Product | 1–120 or `null` |
+| `manufacturerCity` | Product | 1–120 or `null` |
+| `countryCode` | Product | PR-13, or `null` |
+| `certification` | Product | 1–200 or `null`, for example `MoH Cambodia, WHO-GMP` |
+| `prescriptionRequired` | Product | Boolean |
+| `availability` | Product | `IN_STOCK` or `OUT_OF_STOCK` |
+| `priceUsd` | Product | PR-08, or `null` while `DRAFT` |
+| `sortOrder` | Product | 0–9999 or `null` |
+| `name` | Translation | 1–200 |
+| `tagline` | Translation | 1–200 or `null` |
+| `summary` | Translation | 1–500. Shown on the card |
+| `description` | Translation | 1–5000 |
+| `dosageForm` | Translation | 1–200, for example "Box of 100 capsules" |
+| `uses` | Translation | 0–10 items, each 1–200 |
+| `howToUse` | Translation | 1–2000 or `null` |
+| `packaging` | Translation | 0–10 items, each 1–200 |
+| `warnings` | Translation | 1–3000 |
+| `badge` | Translation | 1–40 or `null`, for example "New" |
+| `imageAltText` | Translation | 1–200; set with the image (PR-11) |
+
+### Decisions: product feedback (PF)
+
+| ID | Decision | Rule |
+| --- | --- | --- |
+| PF-01 | What it is | A private message from a website visitor to the clinic about one `ACTIVE` product. Never shown on the website. No rating. |
+| PF-02 | Fields | `message` 1–1000 (required), `fullName` 1–120 (optional), `phone` (optional; normalised to E.164 as AP-04, invalid returns `400`), `language` (required, `km`, `en` or `zh`). |
+| PF-03 | Abuse | `Idempotency-Key` required, as AP-03. 5 feedback messages per 10 minutes per client IP; more returns `429 RATE_LIMITED`. |
+| PF-04 | Who reads it | `ADMIN` and `RECEPTION` read the inbox and mark messages read. Status `NEW` or `READ`. There is no reply from the system; staff call back when a phone is given. |
+| PF-05 | No alert | Feedback does not send a Telegram message. Staff see it in the inbox (open question 5 covers a dashboard count). |
+| PF-06 | Archived products | Feedback stays when its product is archived. Posting feedback for a product that is not `ACTIVE` returns `404 PRODUCT_NOT_FOUND`. |
+
+### Decisions: pickup orders, checkout and notifications (PO)
+
+| ID | Decision | Rule |
+| --- | --- | --- |
+| PO-01 | Scope | Pickup at the clinic only. Payment at pickup only. No delivery, online payment, patient account, or patient cancellation (patients call the clinic). |
+| PO-02 | Cart | Kept in the browser (local storage), not on the server. At most 10 different products, quantity 1–20 each. The cart is checked again at checkout (PO-05). |
+| PO-03 | Order body | `items` (`productId`, `quantity`), `patient` (`fullName` 1–120, `phone` as AP-04), `language`, optional `notes` up to 500, and `expectedTotalUsd` (PR-08). The same product twice in `items` is `400 VALIDATION_ERROR`. |
+| PO-04 | Duplicates and rate | `Idempotency-Key` required, as AP-03. 5 orders per 10 minutes per client IP; more returns `429 RATE_LIMITED`. |
+| PO-05 | Checks at checkout | Every product must be `ACTIVE` and `IN_STOCK`, otherwise `409 PRODUCT_UNAVAILABLE` listing the product ids. If the total from current prices differs from `expectedTotalUsd`, the order is not saved and `409 PRICE_CHANGED` returns the current unit prices so checkout can show the new total and ask again. |
+| PO-06 | Price snapshot | Each order line stores `commercialName`, the unit price and the quantity at checkout. Later product edits never change an order. The total is the sum of the lines. |
+| PO-07 | Reference | `PO-YYYYMMDD-NNNN`, the order date in clinic time and a per-date counter, for example `PO-20261204-0003`. Searchable by reception. |
+| PO-08 | Lifecycle | `NEW → READY → PICKED_UP`; `NEW → CANCELLED`; `READY → CANCELLED`. Only staff change status. Cancelling requires a `reason` (1–500). `PICKED_UP` and `CANCELLED` are final. |
+| PO-09 | Who | `ADMIN` and `RECEPTION`, with the same access to every order route (as AP-07). |
+| PO-10 | History | Every status change writes one history row (who, when, from, to, reason) in the same transaction, as AP-09. |
+| PO-11 | Versions | Order detail and status changes use `ETag` and `If-Match` (as AP-08). Checks run in the AP order: exists, `If-Match`, transition (`409 INVALID_TRANSITION`), body. |
+| PO-12 | Prescription | An order with any `prescriptionRequired` product has `containsPrescriptionItems: true`. The confirmation page, the staff alert and the READY message say "Bring your prescription" (PR-09). |
+| PO-13 | No stock reservation | `READY` does not change `availability`. Staff switch a product to `OUT_OF_STOCK` by hand (PR-21). |
+| PO-14 | Staff alert | Creating an order queues one `STAFF` outbox job, `PRODUCT_ORDER_CREATED`, to `TELEGRAM_CHAT_ID` in the same transaction, with the existing retries (V12). A slow or failed Telegram never blocks or rolls back the order. |
+| PO-15 | Patient updates | When `TELEGRAM_PATIENT_UPDATES_ENABLED` is on, the order response carries `telegramLinkUrl` and linking follows PT-01 to PT-04 and PT-09, with the code derived as HMAC-SHA256(`TELEGRAM_LINK_SECRET`, `"product-order:" + order id`). A link code works while the order is `NEW` or `READY` and for 24 hours after checkout. |
+| PO-16 | Patient messages | `LINKED`, `ORDER_READY` and `ORDER_CANCELLED`, in the order's `language`, queued in the same transaction as the status change (PT-07). `PICKED_UP` sends nothing. The cancel reason is never sent (as PT-05). |
+| PO-17 | Off switch | `PRODUCT_ORDERS_ENABLED` (default `false`). When off, `POST /public/product-orders` returns `404` and the website hides **Add to order**, the cart and checkout. The catalogue and feedback do not depend on it. |
+| PO-18 | Uncollected orders | No automatic expiry. The order list shows how long a `READY` order has waited; reception cancels uncollected orders. *(Open question 3.)* |
+
+### Routes
+
+| Method | Route | Access |
+| --- | --- | --- |
+| GET | /api/v1/public/product-categories?lang= | Public |
+| GET | /api/v1/public/products?lang= | Public |
+| GET | /api/v1/public/products/{slug}?lang= | Public |
+| POST | /api/v1/public/products/{slug}/feedback | Public, `Idempotency-Key` required |
+| POST | /api/v1/public/product-orders | Public, `Idempotency-Key` required, PO-17 |
+| GET | /api/v1/admin/products | ADMIN |
+| POST | /api/v1/admin/products | ADMIN |
+| GET | /api/v1/admin/products/{id} | ADMIN |
+| PUT | /api/v1/admin/products/{id} | ADMIN, `If-Match` required |
+| PATCH | /api/v1/admin/products/{id}/activate | ADMIN, `If-Match` required |
+| PATCH | /api/v1/admin/products/{id}/archive | ADMIN, `If-Match` required |
+| PUT | /api/v1/admin/products/{id}/image | ADMIN, `If-Match` required |
+| DELETE | /api/v1/admin/products/{id}/image | ADMIN, `If-Match` required |
+| GET | /api/v1/admin/product-stock | ADMIN, RECEPTION (PR-21) |
+| PUT | /api/v1/admin/product-stock/{id} | ADMIN, RECEPTION (PR-21) |
+| GET | /api/v1/admin/product-categories | ADMIN |
+| POST | /api/v1/admin/product-categories | ADMIN |
+| GET | /api/v1/admin/product-categories/{id} | ADMIN |
+| PUT | /api/v1/admin/product-categories/{id} | ADMIN, `If-Match` required |
+| DELETE | /api/v1/admin/product-categories/{id} | ADMIN, `If-Match` required |
+| GET | /api/v1/admin/product-feedback | ADMIN, RECEPTION |
+| PATCH | /api/v1/admin/product-feedback/{id}/read | ADMIN, RECEPTION |
+| GET | /api/v1/admin/product-orders | ADMIN, RECEPTION |
+| GET | /api/v1/admin/product-orders/{id} | ADMIN, RECEPTION |
+| GET | /api/v1/admin/product-orders/{id}/history | ADMIN, RECEPTION |
+| PATCH | /api/v1/admin/product-orders/{id}/ready | ADMIN, RECEPTION, `If-Match` required |
+| PATCH | /api/v1/admin/product-orders/{id}/picked-up | ADMIN, RECEPTION, `If-Match` required |
+| PATCH | /api/v1/admin/product-orders/{id}/cancel | ADMIN, RECEPTION, `If-Match` required |
+| POST | /api/v1/telegram/webhook | Changed: also links product orders (PO-15) |
+
+Public product responses may be cached for 60 seconds (`Cache-Control: public, max-age=60`).
+Order, feedback and admin responses use `Cache-Control: no-store`.
+
+### `GET /api/v1/public/product-categories?lang=en`
+
+```json
+{
+  "data": [
+    { "slug": "pain-fever", "name": "Pain & fever", "productCount": 4 }
+  ]
+}
+```
+
+Only PR-15 categories, in PR-17 order. `productCount` counts `ACTIVE` products.
+
+### `GET /api/v1/public/products?lang=en`
+
+```json
+{
+  "data": [
+    {
+      "id": "7c2e9a40-3b1f-4d8a-9e21-0f6a5c3d2b10",
+      "slug": "kinal-500mg",
+      "categorySlug": "pain-fever",
+      "name": "Kinal® 500 mg",
+      "commercialName": "Kinal® 500 mg",
+      "summary": "Fast relief for headache, fever and body pain.",
+      "dosageForm": "Box of 100 capsules",
+      "badge": null,
+      "priceUsd": 3.50,
+      "availability": "IN_STOCK",
+      "prescriptionRequired": false,
+      "imageUrl": "https://…",
+      "imageAltText": "Kinal 500 mg box"
+    }
+  ]
+}
+```
+
+`id` is what checkout sends as `productId`. `imageUrl` is signed for five minutes (SI-02).
+
+### `GET /api/v1/public/products/{slug}?lang=en`
+
+The card fields plus:
+
+```json
+{
+  "data": {
+    "category": { "slug": "pain-fever", "name": "Pain & fever" },
+    "tagline": "Cambodia's trusted pain reliever since 1960.",
+    "description": "Kinal combines paracetamol with caffeine …",
+    "activeIngredients": "Paracetamol 500 mg + Caffeine 50 mg",
+    "uses": ["Headache", "Fever", "Toothache"],
+    "howToUse": "Adults: 1–2 capsules up to 3 times a day.",
+    "packaging": ["10 blisters of 10 capsules"],
+    "warnings": "Do not take more than 4 g of paracetamol a day.",
+    "manufacturer": "Laboratoires PPM",
+    "manufacturerCity": "Phnom Penh",
+    "countryCode": "KH",
+    "certification": "MoH Cambodia, WHO-GMP"
+  }
+}
+```
+
+An unknown slug, or a product that is not `ACTIVE`, returns `404 PRODUCT_NOT_FOUND`.
+
+### `POST /api/v1/public/products/{slug}/feedback`
+
+```http
+POST /api/v1/public/products/kinal-500mg/feedback
+Idempotency-Key: 2a9d0c4e-61b7-4f3a-8e0d-5c1b7a9f3e22
+```
+
+```json
+{
+  "message": "Is there a children's version?",
+  "fullName": "Sok Dara",
+  "phone": "012 345 678",
+  "language": "km"
+}
+```
+
+HTTP `201` with `{ "data": { "id": "…", "createdAt": "2026-12-04T09:15:00+07:00" } }`. The
+website then shows "Thank you, the clinic received your feedback."
+
+### `POST /api/v1/public/product-orders`
+
+```http
+POST /api/v1/public/product-orders
+Idempotency-Key: 9b3f1e2a-7c4d-4a5b-8e6f-0a1b2c3d4e5f
+```
+
+```json
+{
+  "items": [
+    { "productId": "7c2e9a40-3b1f-4d8a-9e21-0f6a5c3d2b10", "quantity": 2 },
+    { "productId": "1d4f6b82-9a0c-4e3d-b5f7-2c8e0a6d4b91", "quantity": 1 }
+  ],
+  "expectedTotalUsd": 11.50,
+  "language": "km",
+  "patient": { "fullName": "Sok Dara", "phone": "012 345 678" },
+  "notes": "I will come after 5 pm"
+}
+```
+
+HTTP `201 Created`:
+
+```json
+{
+  "data": {
+    "id": "e41a…",
+    "reference": "PO-20261204-0003",
+    "status": "NEW",
+    "items": [
+      { "productId": "7c2e…", "commercialName": "Kinal® 500 mg", "quantity": 2, "unitPriceUsd": 3.50, "lineTotalUsd": 7.00 },
+      { "productId": "1d4f…", "commercialName": "Smecta® 3 g", "quantity": 1, "unitPriceUsd": 4.50, "lineTotalUsd": 4.50 }
+    ],
+    "totalUsd": 11.50,
+    "containsPrescriptionItems": false,
+    "telegramLinkUrl": "https://t.me/Sokhasaclinic_bot?start=…"
+  }
+}
+```
+
+The response does not echo the patient's details. `telegramLinkUrl` is `null` when patient
+updates are disabled. On `409 PRICE_CHANGED` the problem body's `errors` carry
+`{ "field": "items[0].unitPriceUsd", "productId": "…", "currentUnitPriceUsd": 3.80 }` per changed
+line and `currentTotalUsd`.
+
+### Admin product body
+
+`GET /api/v1/admin/products/{id}` returns HTTP `200` with `ETag: "<version>"`:
+
+```json
+{
+  "data": {
+    "id": "7c2e…",
+    "slug": "kinal-500mg",
+    "categoryId": "5b0e…",
+    "status": "DRAFT",
+    "commercialName": "Kinal® 500 mg",
+    "activeIngredients": "Paracetamol 500 mg + Caffeine 50 mg",
+    "manufacturer": "Laboratoires PPM",
+    "manufacturerCity": "Phnom Penh",
+    "countryCode": "KH",
+    "certification": null,
+    "prescriptionRequired": false,
+    "availability": "IN_STOCK",
+    "priceUsd": 3.50,
+    "sortOrder": 10,
+    "imageUrl": null,
+    "version": 3,
+    "updatedAt": "2026-12-04T08:00:00Z",
+    "missingFields": ["image"],
+    "missingLanguages": ["zh"],
+    "translations": [
+      {
+        "languageCode": "en",
+        "name": "Kinal® 500 mg",
+        "tagline": null,
+        "summary": "Fast relief for headache, fever and body pain.",
+        "description": "Kinal combines paracetamol with caffeine …",
+        "dosageForm": "Box of 100 capsules",
+        "uses": ["Headache", "Fever"],
+        "howToUse": null,
+        "packaging": [],
+        "warnings": "Do not take more than 4 g of paracetamol a day.",
+        "badge": null,
+        "imageAltText": null
+      }
+    ]
+  }
+}
+```
+
+`missingFields` lists PR-05 product-level fields still missing; `missingLanguages` lists languages
+whose required texts are incomplete. `GET /api/v1/admin/products` returns
+`{ "data": [ <admin product body>, … ] }` for every status, in PR-17 order with English names. An
+optional `status` parameter filters by one status.
+
+`POST /api/v1/admin/products` takes the same fields without `id`, `status`, `imageUrl`,
+`version`, `updatedAt`, `missingFields`, `missingLanguages` and `imageAltText`, with `slug` and
+`categoryId` required and 0–3 `translations`. It returns HTTP `201`, `Location`, `ETag: "0"` and
+the admin body with `"status": "DRAFT"`.
+
+`PUT /api/v1/admin/products/{id}` takes the same fields as create except `slug` (sending it is
+`400 VALIDATION_ERROR`). Product-level fields are replaced; `translations` is optional and
+languages not sent keep their saved text. `imageAltText` may be changed only when the product has
+an image (as SI-06). Returns HTTP `200` with the admin body and the new `ETag`.
+
+`PATCH …/activate` and `…/archive` take no body and return the admin body and new `ETag`, or
+`409 INVALID_TRANSITION` from a status not allowed by PR-03, or `409 PRODUCT_INCOMPLETE` (PR-06).
+
+`PUT` and `DELETE /api/v1/admin/products/{id}/image` follow SI (multipart `image` and `altTexts`).
+
+### Admin product categories
+
+Body, create, update and delete as the [service categories](#admin-category-body), with
+`productCount` and `activeProductCount` instead of `serviceCount` and `activeServiceCount`.
+Unknown `{id}` returns `404 PRODUCT_CATEGORY_NOT_FOUND`; a taken slug returns
+`409 PRODUCT_CATEGORY_SLUG_TAKEN`.
+
+### Stock switch (PR-21)
+
+`GET /api/v1/admin/product-stock` lists every `ACTIVE` product, out-of-stock ones first, then
+by English name. Optional `q` matches the commercial or English name.
+
+```json
+{
+  "data": [
+    {
+      "id": "7c2e…",
+      "commercialName": "Kinal® 500 mg",
+      "categoryName": "Pain & fever",
+      "availability": "IN_STOCK",
+      "availabilityChangedAt": "2026-12-03T16:40:00+07:00",
+      "availabilityChangedBy": "Reception 1"
+    }
+  ]
+}
+```
+
+`PUT /api/v1/admin/product-stock/{id}` with `{ "availability": "OUT_OF_STOCK" }` returns HTTP
+`200` with the item. A product that is not `ACTIVE` returns `404 PRODUCT_NOT_FOUND`. Orders
+already placed are not changed; reception cancels or keeps them (PO-13).
+
+### `GET /api/v1/admin/product-feedback`
+
+| Parameter | Rule |
+| --- | --- |
+| `status` | Optional; `NEW` or `READ` |
+| `productId` | Optional |
+| `page`, `size` | Default `0` and `20`; `size` up to `100` |
+
+Newest first.
+
+```json
+{
+  "data": [
+    {
+      "id": "c81f…",
+      "status": "NEW",
+      "productId": "7c2e…",
+      "productName": "Kinal® 500 mg",
+      "message": "Is there a children's version?",
+      "fullName": "Sok Dara",
+      "phone": "+85512345678",
+      "language": "km",
+      "createdAt": "2026-12-04T09:15:00+07:00",
+      "readAt": null,
+      "readBy": null
+    }
+  ],
+  "page": { "number": 0, "size": 20, "totalElements": 1, "totalPages": 1 }
+}
+```
+
+`PATCH /api/v1/admin/product-feedback/{id}/read` takes no body and no `If-Match`, and returns the
+item with `status: "READ"`. Marking a read message again changes nothing.
+
+### `GET /api/v1/admin/product-orders`
+
+| Parameter | Rule |
+| --- | --- |
+| `status` | Optional; one status |
+| `from`, `to` | Optional; inclusive order dates in clinic time, at most 62 days |
+| `q` | Optional; reference, patient name or phone (any format) |
+| `page`, `size` | Default `0` and `20`; `size` up to `100` |
+
+`NEW` and `READY` orders oldest first, then the rest newest first.
+
+```json
+{
+  "data": [
+    {
+      "id": "e41a…",
+      "reference": "PO-20261204-0003",
+      "status": "NEW",
+      "patientName": "Sok Dara",
+      "patientPhone": "+85512345678",
+      "itemCount": 3,
+      "totalUsd": 11.50,
+      "containsPrescriptionItems": false,
+      "createdAt": "2026-12-04T09:20:00+07:00",
+      "readyAt": null
+    }
+  ],
+  "page": { "number": 0, "size": 20, "totalElements": 1, "totalPages": 1 }
+}
+```
+
+`GET /api/v1/admin/product-orders/{id}` returns HTTP `200` with a strong `ETag`: the list fields
+plus `items` (as in the order response), `language`, `notes`, `patientTelegramConnected`,
+`pickedUpAt`, `cancelledAt` and `updatedAt`. `…/history` returns rows as the appointment
+history, with `actorType` `GUEST` for the checkout.
+
+### Order status changes
+
+| Route | From → to | Body |
+| --- | --- | --- |
+| `…/ready` | `NEW → READY` | None |
+| `…/picked-up` | `READY → PICKED_UP` | None |
+| `…/cancel` | `NEW` or `READY → CANCELLED` | `{ "reason": "…" }`, required, 1–500 characters |
+
+Each returns HTTP `200` with the detail body and the new `ETag`.
+
+### Telegram messages (English)
+
+**Staff, `PRODUCT_ORDER_CREATED`**, to `TELEGRAM_CHAT_ID`, in the staff alert format:
+
+```
+New product order
+Reference: PO-20261204-0003
+Patient: Sok Dara · +85512345678
+Items:
+• Kinal® 500 mg × 2 — $7.00
+• Smecta® 3 g × 1 — $4.50
+Total: $11.50 · pay at pickup
+Prescription needed: No
+Notes: I will come after 5 pm
+```
+
+**Patient, `ORDER_READY`**:
+
+```
+Your order is ready for pickup
+Reference: PO-20261204-0003
+• Kinal® 500 mg × 2
+• Smecta® 3 g × 1
+Total to pay at the clinic: $11.50
+Clinic: <clinic name and address>
+Phone: <clinic phone>
+```
+
+When `containsPrescriptionItems` is true it adds "Please bring your prescription." **Patient,
+`ORDER_CANCELLED`**: "We couldn't prepare your order", the reference, and the clinic phone, without
+the reason. **`LINKED`** for an order: "You're connected", the reference, the items and "Status:
+Being prepared".
+
+### Errors
+
+Problem-details body as for the banner.
+
+| Status | Type | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | A field out of PR-12, PF-02 or PO-03 limits, unknown or duplicate `languageCode`, bad slug, unknown `categoryId`, `slug` sent in a `PUT`, the same product twice in an order, invalid phone, cancel without a reason, `lang` missing or unknown |
+| 401 | — | Missing or invalid bearer token (admin routes) |
+| 403 | — | Caller lacks the role the routes table gives |
+| 404 | `PRODUCT_NOT_FOUND` | Unknown product `{id}`, or a public `{slug}` that is not `ACTIVE` |
+| 404 | `PRODUCT_CATEGORY_NOT_FOUND` | Unknown or malformed category `{id}` |
+| 404 | `PRODUCT_FEEDBACK_NOT_FOUND` | Unknown feedback `{id}` |
+| 404 | `PRODUCT_ORDER_NOT_FOUND` | Unknown or malformed order `{id}` |
+| 404 | `NOT_FOUND` | `POST /public/product-orders` while PO-17 is off (as PT-12) |
+| 409 | `PRODUCT_SLUG_TAKEN` | Another product has the slug |
+| 409 | `PRODUCT_CATEGORY_SLUG_TAKEN` | Another category has the slug |
+| 409 | `PRODUCT_CATEGORY_NOT_EMPTY` | Deleting a category that still has products |
+| 409 | `PRODUCT_INCOMPLETE` | PR-06 |
+| 409 | `TRANSLATION_MISSING` | A category save that would leave a language without a name |
+| 409 | `PRODUCT_UNAVAILABLE` | Checkout with a product that is not `ACTIVE` or is `OUT_OF_STOCK` |
+| 409 | `PRICE_CHANGED` | PO-05 |
+| 409 | `INVALID_TRANSITION` | A product or order status change not allowed from the current status |
+| 409 | `IDEMPOTENCY_CONFLICT` | `Idempotency-Key` reused with a different body |
+| 412 | `VERSION_MISMATCH` | `If-Match` is not the current version |
+| 413 / 415 | `IMAGE_TOO_LARGE` / `UNSUPPORTED_IMAGE` | As SI |
+| 428 | `VERSION_REQUIRED` | `If-Match` is missing |
+| 428 | `IDEMPOTENCY_KEY_REQUIRED` | `Idempotency-Key` is missing on feedback or checkout |
+| 429 | `RATE_LIMITED` | PF-03 or PO-04 |
+| 503 | `STORAGE_UNAVAILABLE` | As SI |
+
+### Configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `PRODUCT_ORDERS_ENABLED` | PO-17 switch, default `false` |
+
+Patient order updates reuse the PT variables and switch.
+
+### Migration
+
+Flyway, next free version:
+
+- `product_category`, `product_category_translation` (as `service_category`, with `version`).
+- `product` (PR fields, `status`, `version`, image key) and `product_translation`
+  (`product_id`, `language_code`, PR-12 text fields; `uses` and `packaging` as `jsonb` arrays),
+  unique `(product_id, language_code)`; product `category_id` `ON DELETE RESTRICT`.
+- `product_feedback` (`id`, `product_id` `ON DELETE RESTRICT`, `message`, `full_name`, `phone`,
+  `language`, `status`, `created_at`, `read_at`, `read_by`).
+- `product_order` (`id`, `reference` unique, `status`, `patient_name`, `patient_phone`,
+  `language`, `notes`, `total_usd`, `contains_prescription_items`, `version`, timestamps),
+  `product_order_item` (`order_id`, `product_id` `ON DELETE RESTRICT`, `commercial_name`,
+  `unit_price_usd`, `quantity`) and `product_order_status_history`.
+- `product_order_telegram_link (product_order_id PK FK, code_hash UNIQUE, expires_at, used_at)`,
+  as `appointment_telegram_link`.
+- `telegram_subscription`: `appointment_id` becomes nullable and gains `product_order_id`
+  (unique, FK); exactly one of the two is set.
+- `notification_job`: gains `product_order_id` (FK, nullable); the event check adds
+  `PRODUCT_ORDER_CREATED` (`STAFF`, order set) and `ORDER_READY`, `ORDER_CANCELLED` (`PATIENT`,
+  order set); unique `(product_order_id, event_type, chat_id)`.
+- No product data is seeded. The admin enters the real catalogue; the website drops
+  `productsData.ts` once the API serves products.
+
+### Acceptance cases
+
+| Scenario | Expected result |
+| --- | --- |
+| Admin creates `kinal-500mg` with English text only | `201`; `DRAFT`; `missingLanguages: ["km", "zh"]`; `missingFields: ["image"]`; not public |
+| Activate it without an image | `409 PRODUCT_INCOMPLETE` listing `image` |
+| Add all texts and an image, then activate | `200`; in `GET /public/products?lang=km` with Khmer text |
+| Remove the image of an active product | `409 PRODUCT_INCOMPLETE`; image unchanged |
+| Archive the product | `200`; gone from the public list; `GET /public/products/kinal-500mg` is `404` |
+| Create a second product with slug `kinal-500mg` | `409 PRODUCT_SLUG_TAKEN` |
+| `GET /public/products` without `lang` | `400 VALIDATION_ERROR` |
+| Delete a category with one archived product | `409 PRODUCT_CATEGORY_NOT_EMPTY` |
+| `RECEPTION` calls `PUT /admin/products/{id}` | `403` |
+| `RECEPTION` sets Kinal to `OUT_OF_STOCK` with `PUT /admin/product-stock/{id}` | `200`; the website shows "Out of stock"; checkout with it returns `409 PRODUCT_UNAVAILABLE` |
+| Admin saves Kinal from an `ETag` read before that switch | `412 VERSION_MISMATCH`; the editor reloads with the new availability |
+| Visitor sends feedback with a message only | `201`; `NEW` in the inbox; no Telegram message |
+| Sixth feedback in ten minutes from one IP | `429 RATE_LIMITED` |
+| Checkout of two in-stock products with the right total | `201`; `NEW`; one staff Telegram alert |
+| Same request again with the same `Idempotency-Key` | Same `201` body; one order; one alert |
+| Checkout with an `OUT_OF_STOCK` product | `409 PRODUCT_UNAVAILABLE`; nothing saved; no alert |
+| Admin changes a price, then a patient checks out the old total | `409 PRICE_CHANGED` with the new price; nothing saved |
+| Price changed after the order was placed | Order keeps its unit prices and total |
+| Telegram down at checkout | `201`; alert retried later |
+| `PRODUCT_ORDERS_ENABLED=false` | Checkout `404`; website shows no cart |
+| Reception marks a linked order ready | `200`; patient gets ORDER_READY in the order language |
+| Reception cancels with reason "Out of stock" | `200`; patient gets ORDER_CANCELLED without the reason |
+| Mark a `NEW` order picked up | `409 INVALID_TRANSITION` |
+| Order with a prescription product | `containsPrescriptionItems: true`; alert and READY message ask for the prescription |
+| Two receptionists mark the same order ready from one `ETag` | First `200`; second `412 VERSION_MISMATCH` |
+
+### Open questions for the Team Lead
+
+1. **Public price (PR-08).** Show product prices publicly, which checkout needs, or keep them
+   internal and confirm the price at pickup?
+2. **Prescription medicines (PR-09).** Orderable with "Bring your prescription", or listed but
+   not orderable?
+3. **Uncollected orders (PO-18).** Manual cancel by reception, or automatic cancel after a set
+   number of days?
+4. **Ratings later.** Should a later revision ask patients to rate a product by Telegram after
+   `PICKED_UP`, so only real buyers rate? This revision adds no ratings (PR-20).
+5. **Dashboard counts.** Should the dashboard summary add `NEW` orders and `NEW` feedback counts
+   in this revision or a later one?
