@@ -52,6 +52,11 @@ public class AppointmentException extends RuntimeException {
         return new AppointmentException(404, "SERVICE_NOT_FOUND", "Service not found or not bookable.");
     }
 
+    /** PK-07: an unknown or inactive package, or one with no active included service. */
+    public static AppointmentException packageNotFound() {
+        return new AppointmentException(404, "PACKAGE_NOT_FOUND", "Package not found or not bookable.");
+    }
+
     public static AppointmentException doctorNotFound() {
         return new AppointmentException(404, "DOCTOR_NOT_FOUND", "Doctor not found or not active.");
     }

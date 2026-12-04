@@ -32,7 +32,10 @@ public class NotificationService {
     public void appointmentCreated(AppointmentSnapshot appointment) {
         patients.bookingCreated(appointment.id(), appointment.createdAt());
         if (!properties.isEnabled()) return;
-        String name = jobs.serviceName(appointment.serviceId());
+        // PK-10: a package booking names the package instead of a service.
+        String name = appointment.serviceId() != null
+                ? jobs.serviceName(appointment.serviceId())
+                : jobs.packageName(appointment.packageId());
         String preferredDoctor = jobs.doctorName(appointment.preferredDoctorId());
         jobs.enqueue(appointment.id(), properties.getChatId(), formatter.created(appointment, name, preferredDoctor),
                 appointment.createdAt());

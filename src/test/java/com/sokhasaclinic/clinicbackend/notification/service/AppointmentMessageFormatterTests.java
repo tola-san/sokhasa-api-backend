@@ -21,7 +21,7 @@ class AppointmentMessageFormatterTests {
         return new AppointmentSnapshot(UUID.randomUUID(), "SK-20261120-0008", AppointmentStatus.PENDING,
                 UUID.randomUUID(), patientName, "+85501234456", "private@example.com", "en", "PRIVATE NOTES",
                 LocalDate.parse("2026-11-20"), "AFTERNOON", 30, 10, null, null, null, created, created, 0,
-                startTime, null);
+                startTime, null, null);
     }
 
     @Test

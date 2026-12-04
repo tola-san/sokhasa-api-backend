@@ -44,9 +44,14 @@ public class PatientTelegramRepository {
                             WHERE service_id = a.service_id AND language_code = a.language_code),
                         (SELECT name FROM clinic.service_translation
                             WHERE service_id = a.service_id AND language_code = 'en'),
-                        s.slug) AS service_name
+                        (SELECT name FROM clinic.package_translation
+                            WHERE package_id = a.package_id AND language_code = a.language_code),
+                        (SELECT name FROM clinic.package_translation
+                            WHERE package_id = a.package_id AND language_code = 'en'),
+                        s.slug, p.slug) AS service_name
                 FROM clinic.appointment a
-                JOIN clinic.service s ON s.id = a.service_id
+                LEFT JOIN clinic.service s ON s.id = a.service_id
+                LEFT JOIN clinic.package p ON p.id = a.package_id
                 LEFT JOIN clinic.doctor d ON d.id = a.doctor_id
                 WHERE a.id = ?
                 """, (rs, row) -> new BookingView(rs.getObject("id", UUID.class), rs.getString("reference"),

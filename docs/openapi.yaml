@@ -1009,11 +1009,16 @@ paths:
           description: If-Match header is missing (VERSION_REQUIRED)
 
   /public/packages:
+    x-contract-status: proposed
     get:
       tags: [Public Packages]
       operationId: listPublicPackages
       summary: List active packages with prices in one language
-      description: PK-02, PK-06, PK-12, November 19, 2026. No fallback language. Cache-Control no-store.
+      description: |
+        PROPOSED; awaits Team Lead approval in both repositories. PK-02, PK-06, PK-12.
+        Complete list ordered by sortOrder then slug; no pagination or category filter.
+        No fallback language. Cache-Control no-store. Images remain null in phase 1.
+        Carousel motion is frontend presentation and requires no extra requests.
       parameters:
         - name: lang
           in: query
@@ -1027,10 +1032,33 @@ paths:
             Content-Language:
               schema:
                 $ref: '#/components/schemas/LanguageCode'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicPackageListWrapper'
+              examples:
+                illustrative:
+                  summary: Illustrative package; not a real clinic offer
+                  value:
+                    data:
+                      - id: 8b2e4f1a-6c3d-4e5f-9a7b-1c2d3e4f5a60
+                        slug: annual-health-check
+                        name: Annual Health Check
+                        shortDescription: Blood tests, chest X-ray and a doctor's review.
+                        priceUsd: 120.00
+                        originalPriceUsd: 150.00
+                        durationMinutes: 120
+                        imageUrl: null
+                        imageAltText: null
+                        includedServiceSlugs: [blood-test, chest-x-ray, general-consultation]
+                empty:
+                  summary: No active packages
+                  value:
+                    data: []
         '400':
           description: lang is missing or invalid (VALIDATION_ERROR)
           content:
@@ -1039,11 +1067,16 @@ paths:
                 $ref: '#/components/schemas/ProblemDetails'
 
   /public/packages/{slug}:
+    x-contract-status: proposed
     get:
       tags: [Public Packages]
       operationId: getPublicPackage
       summary: Package detail with price, included services, exclusions and preparation
-      description: PK-04 to PK-06, November 19, 2026. Cache-Control no-store.
+      description: |
+        PROPOSED; awaits Team Lead approval in both repositories. PK-04 to PK-06.
+        Contains every list field plus localized detail text. includedServiceSlugs and
+        includedServices describe the same active services in the same order.
+        Cache-Control no-store. No preferred-doctor selection for packages (PD-02).
       parameters:
         - name: slug
           in: path
@@ -1062,10 +1095,42 @@ paths:
             Content-Language:
               schema:
                 $ref: '#/components/schemas/LanguageCode'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicPackageDetailWrapper'
+              examples:
+                illustrative:
+                  summary: Illustrative detail; preparation must be authored by the clinic
+                  value:
+                    data:
+                      id: 8b2e4f1a-6c3d-4e5f-9a7b-1c2d3e4f5a60
+                      slug: annual-health-check
+                      name: Annual Health Check
+                      shortDescription: Blood tests, chest X-ray and a doctor's review.
+                      priceUsd: 120.00
+                      originalPriceUsd: 150.00
+                      durationMinutes: 120
+                      imageUrl: null
+                      imageAltText: null
+                      includedServiceSlugs: [blood-test, chest-x-ray, general-consultation]
+                      description: A yearly check of your general health.
+                      preparation: Do not eat for 8 hours before the visit. Bring previous results.
+                      includedServices:
+                        - slug: blood-test
+                          name: Blood Test
+                          shortDescription: Full blood count.
+                        - slug: chest-x-ray
+                          name: Chest X-ray
+                          shortDescription: Image of heart and lungs.
+                        - slug: general-consultation
+                          name: General Consultation
+                          shortDescription: A doctor's review.
+                      exclusions: [Specialist follow-up, Medication]
         '400':
           description: lang is missing or invalid (VALIDATION_ERROR)
           content:
@@ -3242,7 +3307,10 @@ components:
         - imageUrl
         - imageAltText
         - includedServiceSlugs
-      description: PK-02, PK-06, November 19, 2026. No bufferMinutes, status or sortOrder.
+      description: |
+        Proposed PK-02, PK-06. No bufferMinutes, status, sortOrder or category.
+        All fields are present; absent optional values are null. Prices are informational,
+        in USD, never payment amounts. Package images remain null in phase 1 (PK-11).
       properties:
         id:
           type: string
@@ -3250,6 +3318,9 @@ components:
           description: Send as packageId when booking.
         slug:
           type: string
+          minLength: 1
+          maxLength: 80
+          pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'
           example: annual-health-check
         name:
           type: string
@@ -3266,6 +3337,7 @@ components:
           example: 120.00
         originalPriceUsd:
           type: [number, 'null']
+          minimum: 0
           multipleOf: 0.01
           description: Price before a promotion, shown crossed out. Greater than priceUsd.
         durationMinutes:
@@ -3278,9 +3350,13 @@ components:
           description: Phase 2 (PK-11); null until package images are supported.
         imageAltText:
           type: [string, 'null']
+          minLength: 1
           maxLength: 200
+          description: Null exactly when imageUrl is null; both are null in phase 1.
         includedServiceSlugs:
           type: array
+          maxItems: 30
+          uniqueItems: true
           description: ACTIVE included services, in package order (PK-04).
           items:
             type: string
@@ -3321,6 +3397,8 @@ components:
               description: Null when no preparation is needed.
             includedServices:
               type: array
+              maxItems: 30
+              description: Same active services and order as includedServiceSlugs, from one consistent read.
               items:
                 $ref: '#/components/schemas/PublicPackageIncludedService'
             exclusions:
@@ -3389,6 +3467,9 @@ components:
           type: integer
           minimum: 5
           maximum: 480
+          description: >-
+            PK-13: durationMinutes + bufferMinutes must not exceed the shortest booking period,
+            otherwise 400 VALIDATION_ERROR on durationMinutes.
         bufferMinutes:
           type: integer
           minimum: 0

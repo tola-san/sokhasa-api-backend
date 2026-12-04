@@ -29,6 +29,15 @@ public class NotificationJobRepository {
                 """, String.class, serviceId);
     }
 
+    /** PK-10: the package's English name, or its slug when there is none. */
+    public String packageName(UUID packageId) {
+        return jdbc.queryForObject("""
+                SELECT coalesce((SELECT name FROM clinic.package_translation
+                    WHERE package_id = p.id AND language_code = 'en'), p.slug)
+                FROM clinic.package p WHERE p.id = ?
+                """, String.class, packageId);
+    }
+
     /** The full name of the patient's preferred doctor (PD-07), or null when there is none. */
     public String doctorName(UUID doctorId) {
         if (doctorId == null) return null;

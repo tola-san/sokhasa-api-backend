@@ -185,7 +185,8 @@ class AppointmentControllerTests {
                 .andExpect(jsonPath("$.type").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.instance").value("/api/v1/public/appointments"))
                 .andExpect(jsonPath("$.errors[?(@.field == 'patient.phone')]").exists())
-                .andExpect(jsonPath("$.errors[?(@.field == 'serviceId')]").exists());
+                // PK-07: serviceId or packageId is checked by the service, not by Bean Validation.
+                .andExpect(jsonPath("$.errors[?(@.field == 'preferredDate')]").exists());
         verifyNoInteractions(appointments);
     }
 
@@ -359,13 +360,14 @@ class AppointmentControllerTests {
         Instant now = Instant.parse("2026-11-18T03:05:00Z");
         return new AppointmentSnapshot(ID, "SK-20261120-0007", AppointmentStatus.PENDING, SERVICE, "Sok Dara",
                 "+85512345678", null, "km", "First visit", LocalDate.parse("2026-11-20"), "MORNING", 30, 10,
-                null, null, null, now, now, 0, null, null);
+                null, null, null, now, now, 0, null, null, null);
     }
 
     private static AppointmentDetail detail() {
         OffsetDateTime created = OffsetDateTime.of(2026, 11, 18, 10, 5, 0, 0, ZoneOffset.ofHours(7));
         return new AppointmentDetail(ID, "SK-20261120-0007", AppointmentStatus.PENDING, "Sok Dara", "+85512345678",
                 "Chronic Disease Management", LocalDate.parse("2026-11-20"), "MORNING", null, null, created,
-                SERVICE, null, "km", null, 30, 10, null, null, created, null, null, null, false);
+                SERVICE, null, "km", null, 30, 10, null, null, created, null, null, null, false,
+                "SERVICE", null, null);
     }
 }

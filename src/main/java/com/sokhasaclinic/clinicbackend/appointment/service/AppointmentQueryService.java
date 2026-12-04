@@ -14,6 +14,10 @@ import com.sokhasaclinic.clinicbackend.appointment.model.BookingPeriod;
 import com.sokhasaclinic.clinicbackend.appointment.repository.AppointmentRepository;
 import com.sokhasaclinic.clinicbackend.appointment.repository.BookingPeriodRepository;
 import com.sokhasaclinic.clinicbackend.appointment.repository.BookingSettings;
+import com.sokhasaclinic.clinicbackend.clinicpackage.model.ClinicPackage;
+import com.sokhasaclinic.clinicbackend.clinicpackage.model.PackageTranslation;
+import com.sokhasaclinic.clinicbackend.clinicpackage.repository.PackageTranslationRepository;
+import com.sokhasaclinic.clinicbackend.clinicpackage.service.PackageCatalogService;
 import com.sokhasaclinic.clinicbackend.clinicservice.model.ClinicService;
 import com.sokhasaclinic.clinicbackend.clinicservice.model.ClinicServiceTranslation;
 import com.sokhasaclinic.clinicbackend.clinicservice.model.ServiceStatus;
@@ -78,6 +82,8 @@ public class AppointmentQueryService {
     private final ClinicServiceTranslationRepository serviceText;
     private final DoctorRepository doctors;
     private final PatientTelegramService patientTelegram;
+    private final PackageCatalogService packageCatalog;
+    private final PackageTranslationRepository packageText;
     private final Clock clock;
 
     @Autowired
@@ -88,8 +94,11 @@ public class AppointmentQueryService {
             ClinicServiceRepository services,
             ClinicServiceTranslationRepository serviceText,
             DoctorRepository doctors,
-            PatientTelegramService patientTelegram) {
-        this(appointments, periods, settings, services, serviceText, doctors, patientTelegram, Clock.systemUTC());
+            PatientTelegramService patientTelegram,
+            PackageCatalogService packageCatalog,
+            PackageTranslationRepository packageText) {
+        this(appointments, periods, settings, services, serviceText, doctors, patientTelegram, packageCatalog,
+                packageText, Clock.systemUTC());
     }
 
     AppointmentQueryService(
@@ -100,7 +109,11 @@ public class AppointmentQueryService {
             ClinicServiceTranslationRepository serviceText,
             DoctorRepository doctors,
             PatientTelegramService patientTelegram,
+            PackageCatalogService packageCatalog,
+            PackageTranslationRepository packageText,
             Clock clock) {
+        this.packageCatalog = packageCatalog;
+        this.packageText = packageText;
         this.appointments = appointments;
         this.periods = periods;
         this.settings = settings;
@@ -121,11 +134,11 @@ public class AppointmentQueryService {
         }
         Page<Appointment> result = appointments.findAll(specification(filter),
                 PageRequest.of(page, size, Sort.by("createdAt", "id")));
-        Map<UUID, String> names = serviceNames(result.getContent().stream().map(a -> a.getService().getId()).toList());
+        Names names = names(result.getContent());
         Map<UUID, String> preferred = doctorNames(result.getContent().stream()
                 .map(Appointment::getPreferredDoctorId).toList());
         List<AppointmentListItem> items = result.getContent().stream()
-                .map(a -> listItem(a, names.getOrDefault(a.getService().getId(), ""),
+                .map(a -> listItem(a, names,
                         // Map.of() rejects a null key, and most requests have no preferred doctor.
                         a.getPreferredDoctorId() == null ? null : preferred.get(a.getPreferredDoctorId())))
                 .toList();
@@ -135,19 +148,19 @@ public class AppointmentQueryService {
 
     public VersionedDetail detail(UUID id) {
         Appointment a = appointments.findWithDoctor(id).orElseThrow(AppointmentException::appointmentNotFound);
-        String serviceName = serviceNames(List.of(a.getService().getId())).getOrDefault(a.getService().getId(), "");
         String preferredName = a.getPreferredDoctorId() == null ? null
                 : doctorNames(List.of(a.getPreferredDoctorId())).get(a.getPreferredDoctorId());
-        AppointmentListItem item = listItem(a, serviceName, preferredName);
+        AppointmentListItem item = listItem(a, names(List.of(a)), preferredName);
         AppointmentDetail detail = new AppointmentDetail(
                 item.id(), item.reference(), item.status(), item.patientName(), item.patientPhone(),
                 item.serviceName(), item.preferredDate(), item.preferredPeriod(), item.doctorName(),
                 item.startAt(), item.createdAt(),
-                a.getService().getId(), a.getPatientEmail(), a.getLanguageCode(), a.getNotes(),
-                a.getDurationMinutes(), a.getBufferMinutes(),
+                a.getService() == null ? null : a.getService().getId(), a.getPatientEmail(), a.getLanguageCode(),
+                a.getNotes(), a.getDurationMinutes(), a.getBufferMinutes(),
                 a.getDoctor() == null ? null : a.getDoctor().getId(),
                 clinicTime(a.getEndAt()), clinicTime(a.getUpdatedAt()), requestedTime(a),
-                a.getPreferredDoctorId(), preferredName, patientTelegram.connected(a.getId()));
+                a.getPreferredDoctorId(), preferredName, patientTelegram.connected(a.getId()),
+                item.bookingType(), item.packageId(), item.packageName());
         return new VersionedDetail(detail, a.getVersion());
     }
 
@@ -177,13 +190,28 @@ public class AppointmentQueryService {
      * request checks capacity again under the lock. Outside the booking window nothing is available.
      */
     public List<BookingPeriodAvailability> periodAvailability(LocalDate date, UUID serviceId) {
-        ClinicService service = Optional.ofNullable(serviceId)
-                .flatMap(services::findById)
-                .filter(s -> s.getStatus() == ServiceStatus.ACTIVE)
-                .orElseThrow(AppointmentException::serviceNotFound);
+        return periodAvailability(date, serviceId, null);
+    }
+
+    /** PK-08: as above for a service or, with {@code packageId}, a package; exactly one is required. */
+    public List<BookingPeriodAvailability> periodAvailability(LocalDate date, UUID serviceId, UUID packageId) {
+        if ((serviceId == null) == (packageId == null)) {
+            throw AppointmentException.invalidField("packageId", "Send exactly one of serviceId or packageId.");
+        }
+        int needed;
+        if (packageId != null) {
+            ClinicPackage clinicPackage = packageCatalog.findBookable(packageId)
+                    .orElseThrow(AppointmentException::packageNotFound);
+            needed = clinicPackage.getDurationMinutes() + clinicPackage.getBufferMinutes();
+        } else {
+            ClinicService service = Optional.of(serviceId)
+                    .flatMap(services::findById)
+                    .filter(s -> s.getStatus() == ServiceStatus.ACTIVE)
+                    .orElseThrow(AppointmentException::serviceNotFound);
+            needed = service.getDurationMinutes() + service.getBufferMinutes();
+        }
         LocalDate today = today();
         boolean inWindow = !date.isBefore(today) && !date.isAfter(today.plusDays(settings.windowDays()));
-        int needed = service.getDurationMinutes() + service.getBufferMinutes();
         List<BookingPeriodAvailability> result = new ArrayList<>();
         for (BookingPeriod period : periods.findAllByOrderBySortOrderAscStartTimeAsc()) {
             boolean available = inWindow
@@ -255,12 +283,39 @@ public class AppointmentQueryService {
         return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
-    private AppointmentListItem listItem(Appointment a, String serviceName, String preferredDoctorName) {
+    /** English service and package names, for the staff screens. */
+    private record Names(Map<UUID, String> services, Map<UUID, String> packages) {
+    }
+
+    private Names names(List<Appointment> page) {
+        return new Names(
+                serviceNames(page.stream().filter(a -> a.getService() != null).map(a -> a.getService().getId()).toList()),
+                packageNames(page.stream().filter(a -> a.getClinicPackage() != null)
+                        .map(a -> a.getClinicPackage().getId()).toList()));
+    }
+
+    /** PK-10: a package appointment has a null serviceName; a service appointment null package fields. */
+    private AppointmentListItem listItem(Appointment a, Names names, String preferredDoctorName) {
+        boolean isPackage = a.getClinicPackage() != null;
+        UUID packageId = isPackage ? a.getClinicPackage().getId() : null;
         return new AppointmentListItem(
-                a.getId(), a.getReference(), a.getStatus(), a.getPatientName(), a.getPatientPhone(), serviceName,
+                a.getId(), a.getReference(), a.getStatus(), a.getPatientName(), a.getPatientPhone(),
+                isPackage ? null : names.services().getOrDefault(a.getService().getId(), ""),
                 a.getPreferredDate(), a.getPreferredPeriod(),
                 a.getDoctor() == null ? null : a.getDoctor().getFullName(),
-                clinicTime(a.getStartAt()), clinicTime(a.getCreatedAt()), requestedTime(a), preferredDoctorName);
+                clinicTime(a.getStartAt()), clinicTime(a.getCreatedAt()), requestedTime(a), preferredDoctorName,
+                isPackage ? "PACKAGE" : "SERVICE", packageId,
+                isPackage ? names.packages().getOrDefault(packageId, a.getClinicPackage().getSlug()) : null);
+    }
+
+    private Map<UUID, String> packageNames(Collection<UUID> packageIds) {
+        Set<UUID> ids = Set.copyOf(packageIds);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return packageText.findByPackageIds(ids).stream()
+                .filter(t -> STAFF_LANGUAGE.equals(t.getId().getLanguageCode()))
+                .collect(Collectors.toMap(t -> t.getId().getOwnerId(), PackageTranslation::getName, (x, y) -> x));
     }
 
     /** PD-07: current full names of preferred doctors, whatever their status or visibility. */

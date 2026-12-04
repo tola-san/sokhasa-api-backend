@@ -60,14 +60,15 @@ public class PublicAppointmentController {
                 .body(new ApiResponse<>(slots.availability(date, serviceId)));
     }
 
-    /** AP-11: whether each period on a date still has room for the service. */
+    /** AP-11, PK-08: whether each period on a date still has room for the service or package. */
     @GetMapping("/api/v1/public/booking-periods")
     public ResponseEntity<ApiResponse<List<BookingPeriodAvailability>>> bookingPeriods(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
-            @RequestParam UUID serviceId) {
+            @RequestParam(required = false) UUID serviceId,
+            @RequestParam(required = false) UUID packageId) {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(new ApiResponse<>(queries.periodAvailability(date, serviceId)));
+                .body(new ApiResponse<>(queries.periodAvailability(date, serviceId, packageId)));
     }
 
     /**
@@ -85,7 +86,7 @@ public class PublicAppointmentController {
                 body.serviceId(), body.preferredDate(), body.preferredPeriod(), body.language(),
                 body.patient().fullName(), body.patient().phone(), body.patient().email(), body.notes(),
                 body.preferredStartTime() == null ? null : LocalTime.parse(body.preferredStartTime()),
-                body.preferredDoctorSlug()), key);
+                body.preferredDoctorSlug(), body.packageId()), key);
         AppointmentSnapshot booked = result.appointment();
         return ResponseEntity.created(URI.create("/api/v1/admin/appointments/" + booked.id()))
                 .cacheControl(CacheControl.noStore())

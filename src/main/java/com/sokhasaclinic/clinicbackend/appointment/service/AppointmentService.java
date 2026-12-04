@@ -10,6 +10,8 @@ import com.sokhasaclinic.clinicbackend.appointment.repository.AppointmentReposit
 import com.sokhasaclinic.clinicbackend.appointment.repository.AppointmentStatusHistoryRepository;
 import com.sokhasaclinic.clinicbackend.appointment.repository.BookingPeriodLock;
 import com.sokhasaclinic.clinicbackend.appointment.repository.BookingPeriodRepository;
+import com.sokhasaclinic.clinicbackend.clinicpackage.model.ClinicPackage;
+import com.sokhasaclinic.clinicbackend.clinicpackage.service.PackageCatalogService;
 import com.sokhasaclinic.clinicbackend.clinicservice.model.ClinicService;
 import com.sokhasaclinic.clinicbackend.clinicservice.model.ServiceStatus;
 import com.sokhasaclinic.clinicbackend.clinicservice.repository.ClinicServiceRepository;
@@ -80,6 +82,7 @@ public class AppointmentService {
     private final NotificationService notifications;
     private final DoctorProfileService doctorProfiles;
     private final ServiceDoctorLinks serviceDoctors;
+    private final PackageCatalogService packageCatalog;
 
     @Autowired
     public AppointmentService(
@@ -96,9 +99,11 @@ public class AppointmentService {
             BookingSlotService slots,
             NotificationService notifications,
             DoctorProfileService doctorProfiles,
-            ServiceDoctorLinks serviceDoctors) {
+            ServiceDoctorLinks serviceDoctors,
+            PackageCatalogService packageCatalog) {
         this(appointments, history, periods, periodLock, services, doctors, patients, references, settings,
-                idempotencyKeys, slots, notifications, doctorProfiles, serviceDoctors, Clock.systemUTC());
+                idempotencyKeys, slots, notifications, doctorProfiles, serviceDoctors, packageCatalog,
+                Clock.systemUTC());
     }
 
     AppointmentService(
@@ -116,7 +121,9 @@ public class AppointmentService {
             NotificationService notifications,
             DoctorProfileService doctorProfiles,
             ServiceDoctorLinks serviceDoctors,
+            PackageCatalogService packageCatalog,
             Clock clock) {
+        this.packageCatalog = packageCatalog;
         this.appointments = appointments;
         this.history = history;
         this.periods = periods;
@@ -166,15 +173,29 @@ public class AppointmentService {
             throw AppointmentException.invalidField("preferredStartTime",
                     "Send exactly one of preferredPeriod or preferredStartTime.");
         }
-        if (command.serviceId() == null) throw AppointmentException.serviceNotFound();
+        // PK-07: exactly one of serviceId or packageId; a package is booked by period only, with no
+        // preferred doctor (PD-02 links preferences to services).
+        boolean isPackage = command.packageId() != null;
+        if (isPackage == (command.serviceId() != null)) {
+            throw AppointmentException.invalidField("packageId", "Send exactly one of serviceId or packageId.");
+        }
+        String preferredSlug = command.preferredDoctorSlug() == null || command.preferredDoctorSlug().isBlank()
+                ? null : command.preferredDoctorSlug().strip();
+        if (isPackage && exact) {
+            throw AppointmentException.invalidField("preferredStartTime", "Packages are booked by period.");
+        }
+        if (isPackage && preferredSlug != null) {
+            throw AppointmentException.invalidField("preferredDoctorSlug",
+                    "A preferred doctor can be named only for a service.");
+        }
         // Replay before mutable service/schedule/window checks: a successful booking must still
         // replay after midnight or a service-duration edit while its key is retained.
         String selector = exact ? "TIME:" + command.preferredStartTime() : command.preferredPeriod();
-        String preferredSlug = command.preferredDoctorSlug() == null || command.preferredDoctorSlug().isBlank()
-                ? null : command.preferredDoctorSlug().strip();
         // PD-09: the preference is part of the request. Requests without one keep their old hash.
         if (preferredSlug != null) selector += "\u001fDOCTOR:" + preferredSlug;
-        String requestHash = RequestHash.of(command.serviceId(), date, selector, details);
+        if (isPackage) selector = "PACKAGE\u001f" + selector;
+        String requestHash = RequestHash.of(isPackage ? command.packageId() : command.serviceId(), date, selector,
+                details);
         idempotencyKeys.lock(idempotencyKey);
         Optional<IdempotencyKeys.StoredKey> stored = idempotencyKeys.find(idempotencyKey);
         if (stored.isPresent()) {
@@ -194,6 +215,9 @@ public class AppointmentService {
         if (date.isAfter(today.plusDays(windowDays))) {
             throw AppointmentException.invalidField("preferredDate",
                     "Choose a date within the next " + windowDays + " days.");
+        }
+        if (isPackage) {
+            return requestPackage(command, idempotencyKey, requestHash, details, date);
         }
         ClinicService service = findBookableService(command.serviceId());
         UUID preferredDoctorId = preferredSlug == null ? null : preferredDoctor(preferredSlug, service.getId());
@@ -224,6 +248,33 @@ public class AppointmentService {
             if (exact && isDoctorOverlap(e)) throw AppointmentException.slotUnavailable();
             throw e;
         }
+        record(appointment, null, Actor.guest(), null, now);
+        idempotencyKeys.save(idempotencyKey, requestHash, appointment.getId(), now);
+        notifications.appointmentCreated(AppointmentSnapshot.of(appointment));
+        return new BookingResult(AppointmentSnapshot.of(appointment), false);
+    }
+
+    /**
+     * PK-07, PK-08: a package request by period. The capacity rule is the service one, with the
+     * package's own duration and buffer; nothing else (booking windows, included services) is counted.
+     */
+    private BookingResult requestPackage(BookingCommand command, UUID idempotencyKey, String requestHash,
+            PatientDetails details, LocalDate date) {
+        ClinicPackage clinicPackage = packageCatalog.findBookable(command.packageId())
+                .orElseThrow(AppointmentException::packageNotFound);
+        BookingPeriod period = findPeriod(command.preferredPeriod());
+
+        periodLock.lock(date, period.getCode());
+        int needed = clinicPackage.getDurationMinutes() + clinicPackage.getBufferMinutes();
+        if (appointments.minutesUsed(date, period.getCode()) + needed > period.getCapacityMinutes()) {
+            throw AppointmentException.periodFull();
+        }
+
+        Instant now = clock.instant();
+        Patient patient = findOrCreatePatient(details.fullName(), details.phone(), now);
+        Appointment appointment = Appointment.requestPackage(patient, clinicPackage, references.next(date), details,
+                date, period, now);
+        appointments.saveAndFlush(appointment);
         record(appointment, null, Actor.guest(), null, now);
         idempotencyKeys.save(idempotencyKey, requestHash, appointment.getId(), now);
         notifications.appointmentCreated(AppointmentSnapshot.of(appointment));
@@ -299,7 +350,8 @@ public class AppointmentService {
         if (used + total > period.getCapacityMinutes()) throw AppointmentException.periodFull();
         Doctor doctor = doctors.findActiveForShare(command.doctorId())
                 .orElseThrow(AppointmentException::doctorNotFound);
-        if (appointment.getPreferredStartTime() != null) {
+        // PK-09: package visits (and period requests) need no doctor booking window.
+        if (appointment.getPreferredStartTime() != null && appointment.getService() != null) {
             slots.validateConfirmation(appointment.getService().getId(), doctor.getId(), command.date(), command.startTime(), total);
         }
         Instant now = clock.instant();

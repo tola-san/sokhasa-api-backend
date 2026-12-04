@@ -1,6 +1,7 @@
 package com.sokhasaclinic.clinicbackend.appointment.model;
 
 import com.sokhasaclinic.clinicbackend.appointment.exception.AppointmentException;
+import com.sokhasaclinic.clinicbackend.clinicpackage.model.ClinicPackage;
 import com.sokhasaclinic.clinicbackend.clinicservice.model.ClinicService;
 import com.sokhasaclinic.clinicbackend.doctor.model.Doctor;
 import com.sokhasaclinic.clinicbackend.patient.model.Patient;
@@ -39,9 +40,15 @@ public class Appointment {
     @JoinColumn(name = "patient_id", nullable = false, updatable = false)
     private Patient patient;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "service_id", nullable = false, updatable = false)
+    /** PK-10: set for a service booking; null for a package booking. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "service_id", updatable = false)
     private ClinicService service;
+
+    /** PK-10: set for a package booking; null for a service booking. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "package_id", updatable = false)
+    private ClinicPackage clinicPackage;
 
     @Column(name = "patient_name", nullable = false, updatable = false, length = 120)
     private String patientName;
@@ -133,10 +140,30 @@ public class Appointment {
      */
     public static Appointment request(Patient patient, ClinicService service, String reference,
             PatientDetails details, LocalDate preferredDate, BookingPeriod preferredPeriod, Instant now) {
+        Appointment appointment = newRequest(patient, reference, details, preferredDate, preferredPeriod,
+                service.getDurationMinutes(), service.getBufferMinutes(), now);
+        appointment.service = service;
+        return appointment;
+    }
+
+    /**
+     * PK-03, PK-07: a new package request in {@code PENDING}, by period. Copies the package's own
+     * duration and buffer, so a later package edit does not change this booking.
+     */
+    public static Appointment requestPackage(Patient patient, ClinicPackage clinicPackage, String reference,
+            PatientDetails details, LocalDate preferredDate, BookingPeriod preferredPeriod, Instant now) {
+        Appointment appointment = newRequest(patient, reference, details, preferredDate, preferredPeriod,
+                clinicPackage.getDurationMinutes(), clinicPackage.getBufferMinutes(), now);
+        appointment.clinicPackage = clinicPackage;
+        return appointment;
+    }
+
+    private static Appointment newRequest(Patient patient, String reference, PatientDetails details,
+            LocalDate preferredDate, BookingPeriod preferredPeriod, int durationMinutes, int bufferMinutes,
+            Instant now) {
         Appointment appointment = new Appointment();
         appointment.id = UUID.randomUUID();
         appointment.patient = patient;
-        appointment.service = service;
         appointment.reference = reference;
         appointment.patientName = details.fullName();
         appointment.patientPhone = details.phone();
@@ -145,8 +172,8 @@ public class Appointment {
         appointment.notes = details.notes();
         appointment.preferredDate = preferredDate;
         appointment.preferredPeriod = preferredPeriod.getCode();
-        appointment.durationMinutes = service.getDurationMinutes();
-        appointment.bufferMinutes = service.getBufferMinutes();
+        appointment.durationMinutes = durationMinutes;
+        appointment.bufferMinutes = bufferMinutes;
         appointment.status = AppointmentStatus.PENDING;
         appointment.createdAt = now;
         appointment.updatedAt = now;

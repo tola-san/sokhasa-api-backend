@@ -32,14 +32,16 @@ public record AppointmentSnapshot(
         Instant updatedAt,
         long version,
         LocalTime preferredStartTime,
-        UUID preferredDoctorId) {
+        UUID preferredDoctorId,
+        /** PK-10: set for a package booking, when {@code serviceId} is null. */
+        UUID packageId) {
 
     static AppointmentSnapshot of(Appointment a) {
         return new AppointmentSnapshot(
                 a.getId(),
                 a.getReference(),
                 a.getStatus(),
-                a.getService().getId(),
+                a.getService() == null ? null : a.getService().getId(),
                 a.getPatientName(),
                 a.getPatientPhone(),
                 a.getPatientEmail(),
@@ -56,6 +58,7 @@ public record AppointmentSnapshot(
                 a.getUpdatedAt(),
                 a.getVersion(),
                 a.getPreferredStartTime(),
-                a.getPreferredDoctorId());
+                a.getPreferredDoctorId(),
+                a.getClinicPackage() == null ? null : a.getClinicPackage().getId());
     }
 }

@@ -129,6 +129,31 @@ public class CmsException extends RuntimeException {
         return new CmsException(412, "VERSION_MISMATCH", "Reload the service before saving.");
     }
 
+    public static CmsException packageNotFound() {
+        return new CmsException(404, "PACKAGE_NOT_FOUND", "Package not found.");
+    }
+
+    public static CmsException packageVersionMismatch() {
+        return new CmsException(412, "VERSION_MISMATCH", "Reload the package before saving.");
+    }
+
+    public static CmsException packageSlugTaken() {
+        return new CmsException(409, "PACKAGE_SLUG_TAKEN", "Another package already uses this slug.",
+                List.of(Map.of("field", "slug", "message", "Choose a different slug.")));
+    }
+
+    /** PK-06: an active package needs its text in every language. */
+    public static CmsException packageTranslationMissing(Collection<Language> missing) {
+        return translationMissing(missing, "An active package needs its text in every language.");
+    }
+
+    /** PK-06: a package is public only with at least one active included service. */
+    public static CmsException packageServicesInactive() {
+        return new CmsException(409, "PACKAGE_SERVICES_INACTIVE",
+                "Activate at least one included service before activating the package.",
+                List.of(Map.of("field", "includedServiceIds", "message", "No included service is active.")));
+    }
+
     public static CmsException doctorNotFound() {
         return new CmsException(404, "DOCTOR_NOT_FOUND", "Doctor not found.");
     }
