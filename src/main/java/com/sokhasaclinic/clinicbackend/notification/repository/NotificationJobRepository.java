@@ -1,5 +1,6 @@
 package com.sokhasaclinic.clinicbackend.notification.repository;
 
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Optional;
@@ -29,13 +30,18 @@ public class NotificationJobRepository {
                 """, String.class, serviceId);
     }
 
-    /** PK-10: the package's English name, or its slug when there is none. */
-    public String packageName(UUID packageId) {
+    /** What reception needs to recognise a package request at a glance. */
+    public record PackageSummary(String name, BigDecimal priceUsd, int durationMinutes) { }
+
+    /** PK-10: the package's English name (slug when there is none), price and visit length. */
+    public PackageSummary packageSummary(UUID packageId) {
         return jdbc.queryForObject("""
                 SELECT coalesce((SELECT name FROM clinic.package_translation
-                    WHERE package_id = p.id AND language_code = 'en'), p.slug)
+                    WHERE package_id = p.id AND language_code = 'en'), p.slug) AS name,
+                    p.price_usd, p.duration_minutes
                 FROM clinic.package p WHERE p.id = ?
-                """, String.class, packageId);
+                """, (rs, row) -> new PackageSummary(rs.getString("name"), rs.getBigDecimal("price_usd"),
+                rs.getInt("duration_minutes")), packageId);
     }
 
     /** The full name of the patient's preferred doctor (PD-07), or null when there is none. */
