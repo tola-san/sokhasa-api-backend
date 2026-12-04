@@ -29,7 +29,7 @@ Read this file and any applicable directory-specific `AGENTS.md` before editing.
 - Booking: one service or one package creates one `PENDING` appointment for receptionist review. A reception-entered booking is for one service only and starts at `CONFIRMED` (RB).
 - Package visits: one appointment per package, using a duration and buffer that the clinic defines for the package.
 
-Contract pending: these rules are specified in the "Public catalogue" (PC) and "Packages and package booking" (PK) revisions of `docs/api-contract.md`. Both await Team Lead approval through PR review. Do not implement the affected endpoints, entities, or migrations until they are approved.
+The "Packages and package booking" (PK) revision of `docs/api-contract.md` was approved by the Team Lead on December 2, 2026 (PK-01 to PK-13): packages are booked by period only, one doctor per visit, and a package must fit the shortest booking period. The "Public catalogue" (PC) revision still awaits Team Lead approval through PR review; do not implement its affected endpoints, entities, or migrations until it is approved.
 
 ## API contract
 

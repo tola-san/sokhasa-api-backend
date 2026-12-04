@@ -19,7 +19,23 @@ public record BookingCommand(
         String email,
         String notes,
         LocalTime preferredStartTime,
-        String preferredDoctorSlug) {
+        String preferredDoctorSlug,
+        /** PK-07: a package request; then {@code serviceId} is null. */
+        UUID packageId) {
+
+    public BookingCommand(UUID serviceId, LocalDate preferredDate, String preferredPeriod, String languageCode,
+            String fullName, String phone, String email, String notes, LocalTime preferredStartTime,
+            String preferredDoctorSlug) {
+        this(serviceId, preferredDate, preferredPeriod, languageCode, fullName, phone, email, notes,
+                preferredStartTime, preferredDoctorSlug, null);
+    }
+
+    /** A package request by period (PK-07). */
+    public static BookingCommand forPackage(UUID packageId, LocalDate preferredDate, String preferredPeriod,
+            String languageCode, String fullName, String phone, String email, String notes) {
+        return new BookingCommand(null, preferredDate, preferredPeriod, languageCode, fullName, phone, email, notes,
+                null, null, packageId);
+    }
 
     public BookingCommand(UUID serviceId, LocalDate preferredDate, String preferredPeriod, String languageCode,
             String fullName, String phone, String email, String notes, LocalTime preferredStartTime) {

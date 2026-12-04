@@ -64,7 +64,7 @@ public class DashboardStatsRepository {
                 select a.service_id, coalesce(t.name, '') as name, count(*) as requests
                 from clinic.appointment a
                 left join clinic.service_translation t on t.service_id = a.service_id and t.language_code = 'en'
-                where a.created_at >= ? and a.created_at < ?
+                where a.created_at >= ? and a.created_at < ? and a.service_id is not null
                 group by a.service_id, t.name
                 order by requests desc, name, a.service_id
                 """,

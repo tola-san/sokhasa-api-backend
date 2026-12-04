@@ -1454,6 +1454,10 @@ As for PC, plus:
 
 ## Packages and package booking - revision, November 19, 2026
 
+> **Status:** Approved by the Team Lead on December 2, 2026, including PK-01 to PK-13 and the
+> public package presentation clarifications of November 21, 2026. The open questions are
+> resolved below. Examples are illustrative, not clinic-approved offerings or prices.
+
 Requested by the user to complete the clinic's catalogue rules. Prepared for coordinated
 PR review in both repositories. Builds on the public catalogue revision (PC-01: services
 carry no public price; prices belong to packages). Roles, appointment and visit
@@ -1484,6 +1488,7 @@ transitions, and receptionist approval are unchanged. No doctor login is introdu
 | PK-10 | Appointment fields | Appointments store either `service_id` or `package_id` (a check constraint enforces exactly one). Admin list and detail add `bookingType` (`SERVICE` or `PACKAGE`), `packageId` and `packageName`. For package appointments `serviceId` and `serviceName` are `null`; for service appointments the package fields are `null`. |
 | PK-11 | Images | Package images follow the service image rules and are phase 2. Until then `imageUrl` and `imageAltText` are `null`. |
 | PK-12 | Order | Packages: `sortOrder`, then `slug`. Included services: `package_service.sort_order`. |
+| PK-13 | Visit fits a period | Added on approval, December 2, 2026. On `POST` and `PUT`, `durationMinutes + bufferMinutes` must not exceed the length of the shortest booking period, otherwise `400 VALIDATION_ERROR` on `durationMinutes`. Every package request can then be confirmed in any period. |
 
 ### Routes
 
@@ -1542,9 +1547,11 @@ like the service list.
     "durationMinutes": 120,
     "imageUrl": null,
     "imageAltText": null,
+    "includedServiceSlugs": ["blood-test", "chest-x-ray", "general-consultation"],
     "includedServices": [
       { "slug": "blood-test", "name": "Blood Test", "shortDescription": "Full blood count." },
-      { "slug": "chest-x-ray", "name": "Chest X-ray", "shortDescription": "Image of heart and lungs." }
+      { "slug": "chest-x-ray", "name": "Chest X-ray", "shortDescription": "Image of heart and lungs." },
+      { "slug": "general-consultation", "name": "General Consultation", "shortDescription": "A doctor's review." }
     ],
     "exclusions": ["Specialist follow-up", "Medication"]
   }
@@ -1553,6 +1560,8 @@ like the service list.
 
 - Every field is present; optional values are `null`, never omitted. `exclusions` is `[]` when empty.
 - No `bufferMinutes`, `status` or `sortOrder` in public responses.
+- Detail includes every list field. `includedServiceSlugs` and `includedServices` name
+  the same active services in the same order, from one consistent read.
 
 ### `GET /api/v1/public/booking-periods?date=2026-11-20&packageId=…`
 
@@ -1656,12 +1665,74 @@ is `400 VALIDATION_ERROR`. An unknown or inactive package is `404 PACKAGE_NOT_FO
 | Two packages saved with the same slug | Second gets `409 PACKAGE_SLUG_TAKEN` |
 | Edit a package's duration after a booking | Existing appointment keeps its copied duration |
 
-### Open questions for the Team Lead
+### Public package section design - proposed clarification, November 21, 2026
 
-1. Can a package visit need more than one doctor or staff member? This revision assigns one doctor.
-2. Should packages support exact-time requests? This revision allows periods only (PK-07).
-3. A package longer than a period (for example 300 minutes in a 240-minute morning) can be
-   requested but never confirmed. Should the admin editor block it? This revision does not.
+The selected design has a fixed introduction on the left and three package cards on
+desktop, with a continuously looping horizontal carousel. On mobile, the introduction
+sits above a swipeable row. Animation, responsive sizing, icons, headings and button
+labels belong to the frontend; no animation endpoint or carousel database entity is needed.
+
+#### Card and detail mapping
+
+| Design element | Contract source | Presentation |
+| --- | --- | --- |
+| Card identity | `id` | Stable identity; repeated visual copies must not create new package records. |
+| Title | `name` | Localized plain text, not HTML. |
+| Summary | `shortDescription` | Clamp visually; keep the full text on the detail view. |
+| Image | `imageUrl`, `imageAltText` | Both are `null` in phase 1 (PK-11). Use a neutral bundled placeholder; the concept photos are not promises of available clinic packages. Future signed URLs follow the service image rules. |
+| Price | `priceUsd`, `originalPriceUsd` | Format as USD using the selected locale; preserve zero as a valid price. Show the original price only when non-null. No payment action. |
+| View package / eye icon | `slug` | Both open the same package detail view; no request per card during list rendering. |
+| Included services | List: `includedServiceSlugs`; detail: `includedServices` | The detail view uses localized service names; do not derive names from slugs. |
+| Description, exclusions, preparation | Detail: `description`, `exclusions`, `preparation` | Preserve paragraph breaks; hide an empty exclusions list and show a localized no-preparation message when `preparation` is `null`. |
+| Booking | `id` as `packageId` | Only after approval and booking implementation; PK-07 and PD-02 apply. Never submit a mock id or offer a preferred doctor for a package. |
+
+Category badges such as "Maternity" and "Health check" in the visual concept do not
+have an agreed package field. Do not infer a category from the name, services or image.
+Omit badges for real API data until a taxonomy is reviewed. "View all packages" opens
+the website's package catalogue, which uses the same list endpoint; it is not a new API.
+
+#### Loading, ordering and motion
+
+- Fetch `GET /api/v1/public/packages?lang={km|en|zh}` once per section load or language
+  change through the centralized API client. The response is the complete list, ordered
+  by PK-12; this revision adds no pagination, category filter or featured-package field.
+- Use `GET /api/v1/public/packages/{slug}?lang=...` only when opening detail. A language
+  change reloads localized data; an older response must not replace the newly selected
+  language. Do not mix locales or fall back to English.
+- Loop a visual copy of the list only when it overflows the visible row. Zero packages
+  shows no cards or package actions; one or a few packages that fit stay static. Copies
+  must not add duplicate keyboard stops or duplicate announcements for screen readers.
+- Pause automatic motion on hover and keyboard focus, provide a visible pause/resume
+  control, support touch scrolling, and disable automatic motion for reduced-motion
+  preferences. Manual navigation must remain usable when automatic motion is paused.
+- Honor `Content-Language` and `Cache-Control: no-store`. Do not poll for animation or
+  persist signed image URLs. A missing or failed image uses the same neutral placeholder.
+- An API failure shows an unavailable state and retry action; it never silently replaces
+  live data with sample offers. An unknown/inactive detail returns `404 PACKAGE_NOT_FOUND`.
+- A separate mock preview, if explicitly authorized, labels all packages and prices as
+  samples and disables booking. Mock fixtures are not database seeds or production fallbacks.
+
+#### Review acceptance cases
+
+| Scenario | Expected result |
+| --- | --- |
+| List is loaded for `km` | One list request; Khmer text, USD formatted for the locale, server order preserved. |
+| Open one package | One detail request by slug; preparation, exclusions and active included services are available. |
+| Detail includes three active services | Both included-service arrays contain the same three slugs in the same order. |
+| No active packages | `200 {"data":[]}`; no invented offers, booking buttons or carousel loop. |
+| `priceUsd: 0`, `originalPriceUsd: null` | Zero price displayed; no original-price strike-through. |
+| Phase 1 image values are `null` | Neutral placeholder; no request to a fabricated image URL. |
+| List request fails | Retry state; mock prices are not displayed as real offers. |
+| Reduced motion, keyboard focus or explicit pause | Automatic motion stops; package details remain reachable. |
+| Loop repeats the list | No extra API calls, records or duplicate interactive elements in the accessibility tree. |
+
+### Resolved questions (Team Lead, December 2, 2026)
+
+1. A package visit has one doctor, assigned by reception on confirm (PK-09).
+2. Packages are booked by period only (PK-07); there are no package booking windows.
+3. A package longer than the shortest period cannot be saved (PK-13).
+4. Package images stay in phase 2 (PK-11); the website shows a neutral placeholder.
+5. No category badges. A taxonomy needs its own revision.
 
 
 ## Preferred doctor - revision, November 20, 2026

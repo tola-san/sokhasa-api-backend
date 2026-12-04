@@ -28,7 +28,8 @@ public final class AppointmentDtos {
 
     /** Body of {@code POST /public/appointments}. The service checks formats, limits and the window. */
     public record BookingRequest(
-            @NotNull UUID serviceId,
+            /** PK-07: exactly one of serviceId or packageId; the service checks it. */
+            UUID serviceId,
             @NotNull LocalDate preferredDate,
             String preferredPeriod,
             @NotBlank String language,
@@ -38,7 +39,9 @@ public final class AppointmentDtos {
             String preferredStartTime,
             /** PD-01: optional, non-binding preferred doctor, by public slug. */
             @Size(max = 80) @Pattern(regexp = "[a-z0-9]+(?:-[a-z0-9]+)*")
-            String preferredDoctorSlug) {
+            String preferredDoctorSlug,
+            /** PK-07: an ACTIVE package's id, booked by preferredPeriod only. */
+            UUID packageId) {
     }
 
     public record Patient(
@@ -82,7 +85,11 @@ public final class AppointmentDtos {
             OffsetDateTime createdAt,
             String preferredStartTime,
             /** PD-07: current full name of the patient's preferred doctor; null when none. */
-            String preferredDoctorName) {
+            String preferredDoctorName,
+            /** PK-10: SERVICE or PACKAGE. serviceName is null for a package, packageName for a service. */
+            String bookingType,
+            UUID packageId,
+            String packageName) {
     }
 
     /** {@code GET /admin/appointments/{id}}: the list fields and the rest of the appointment. */
@@ -112,7 +119,11 @@ public final class AppointmentDtos {
             UUID preferredDoctorId,
             String preferredDoctorName,
             /** PT-10: true while the patient receives Telegram updates for this booking. */
-            boolean patientTelegramConnected) {
+            boolean patientTelegramConnected,
+            /** PK-10: SERVICE or PACKAGE; serviceId and serviceName are null for a package. */
+            String bookingType,
+            UUID packageId,
+            String packageName) {
     }
 
     public record PageInfo(int number, int size, long totalElements, int totalPages) {
