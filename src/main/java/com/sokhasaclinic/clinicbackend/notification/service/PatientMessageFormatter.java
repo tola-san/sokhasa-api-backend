@@ -72,6 +72,12 @@ public class PatientMessageFormatter {
                             Reply.STOPPED, "通知已关闭，您将不再收到消息。",
                             Reply.NOTHING_TO_STOP, "您没有已开启的通知。")));
 
+    /** PK-07: a package request names a period; patients read it in their own language. */
+    private static final Map<String, Map<String, String>> PERIODS = Map.of(
+            "en", Map.of("MORNING", "Morning", "AFTERNOON", "Afternoon"),
+            "km", Map.of("MORNING", "ពេលព្រឹក", "AFTERNOON", "ពេលរសៀល"),
+            "zh", Map.of("MORNING", "上午", "AFTERNOON", "下午"));
+
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
 
     private final TelegramProperties properties;
@@ -147,8 +153,14 @@ public class PatientMessageFormatter {
 
     private static String requested(BookingView booking) {
         String when = booking.preferredStartTime() == null
-                ? booking.preferredPeriod() : TIME.format(booking.preferredStartTime());
+                ? period(booking.preferredPeriod(), booking.languageCode()) : TIME.format(booking.preferredStartTime());
         return date(booking.preferredDate(), booking.languageCode()) + ", " + when;
+    }
+
+    /** The period's name in the booking language; an unknown code is shown as it is. */
+    static String period(String code, String languageCode) {
+        if (code == null) return "";
+        return PERIODS.get(language(languageCode)).getOrDefault(code, code);
     }
 
     private static String date(LocalDate day, String languageCode) {
