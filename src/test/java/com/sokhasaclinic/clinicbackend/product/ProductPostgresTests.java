@@ -293,6 +293,31 @@ class ProductPostgresTests {
         assertEquals(1, categories.listCategories().size());
     }
 
+    /** Regression: listing crashed with a NullPointerException when no product had a photo. */
+    @Test
+    void adminListShowsDraftsWithoutPhotos() {
+        admin.createProduct(write("kinal-500mg", 10, List.of()), "Admin");
+        admin.createProduct(write("smecta-3g", 20, List.of()), "Admin");
+
+        List<String> slugs = admin.listProducts(null).stream().map(product -> product.slug()).toList();
+
+        assertEquals(List.of("kinal-500mg", "smecta-3g"), slugs);
+        assertNull(admin.listProducts("DRAFT").get(0).imageUrl());
+    }
+
+    @Test
+    void adminListMixesProductsWithAndWithoutPhotos() throws Exception {
+        activeProduct("kinal-500mg", 10);
+        admin.createProduct(write("smecta-3g", 20, List.of()), "Admin");
+
+        var listed = admin.listProducts(null);
+
+        assertEquals(2, listed.size());
+        assertNotNull(listed.get(0).imageUrl());
+        assertNull(listed.get(1).imageUrl());
+        assertEquals(1, catalog.listProducts(Language.EN).size());
+    }
+
     // ---- Helpers ------------------------------------------------------------------------------
 
     private VersionedProduct activeProduct(String slug, int sortOrder) throws Exception {

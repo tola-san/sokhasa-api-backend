@@ -84,7 +84,7 @@ public class ProductCatalogService {
                                 Comparator.nullsLast(Comparator.naturalOrder()))
                         .thenComparing(p -> byProduct.get(p.getId()).getName())
                         .thenComparing(Product::getId))
-                .map(p -> card(p, byProduct.get(p.getId()), images.get(p.getImageMediaId())))
+                .map(p -> card(p, byProduct.get(p.getId()), imageOf(images, p)))
                 .toList();
     }
 
@@ -138,5 +138,13 @@ public class ProductCatalogService {
             return Map.of();
         }
         return mediaRepository.findAllById(ids).stream().collect(Collectors.toMap(CmsMedia::getId, Function.identity()));
+    }
+
+    /**
+     * The product's image, or null. A product without a photo has a null id, and the empty
+     * {@code Map.of()} returned when no product has one rejects a null key.
+     */
+    private static CmsMedia imageOf(Map<UUID, CmsMedia> images, Product product) {
+        return product.getImageMediaId() == null ? null : images.get(product.getImageMediaId());
     }
 }
